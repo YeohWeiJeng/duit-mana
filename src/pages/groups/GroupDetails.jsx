@@ -10,6 +10,7 @@ import MainLayout from '../../components/layout/MainLayout'
 import Modal from '../../components/common/Modal'
 import ConfirmDialog from '../../components/common/ConfirmDialog'
 import MemberPicker from '../../components/common/MemberPicker'
+import Pagination from '../../components/common/Pagination'
 import Button from '../../components/common/Button'
 import { Avatar } from '../../components/common/Navbar'
 import { useFab } from '../../components/common/FabContext'
@@ -27,6 +28,9 @@ import {
   MY_ID,
 } from '../../data/mock/groupStore'
 import { formatCurrency } from '../../utils/formatCurrency'
+
+const EXPENSES_PER_PAGE = 4
+const REPAYMENTS_PER_PAGE = 7
 
 function useGroup(groupId) {
   const [group, setGroup] = useState(() => getGroup(groupId))
@@ -501,9 +505,41 @@ export default function GroupDetails() {
   const [memberModalOpen, setMemberModalOpen] = useState(false)
   const [deleting, setDeleting] = useState(null)
   const [confirmingClose, setConfirmingClose] = useState(false)
+  const [expensePage, setExpensePage] = useState(1)
+  const [repaymentPage, setRepaymentPage] = useState(1)
   const fab = useFab()
 
   const isClosed = group?.status === 'closed'
+  const isOwner = group?.owner_id === MY_ID || group?.members.some(
+    (m) => m.user_id === MY_ID && m.is_owner
+  )
+
+  // Sorted lists drive the paginated tables.
+  const sortedExpenses = useMemo(
+    () =>
+      group
+        ? [...group.expenses].sort((a, b) => new Date(b.date) - new Date(a.date))
+        : [],
+    [group]
+  )
+  const sortedRepayments = useMemo(
+    () =>
+      group
+        ? [...group.repayments].sort((a, b) => new Date(b.date) - new Date(a.date))
+        : [],
+    [group]
+  )
+
+  // Clamp pages during render (derived state, no effect needed) so the
+  // user never sits past the last page after deletions shrink the list.
+  const expensePageShown = Math.min(
+    expensePage,
+    Math.max(1, Math.ceil(sortedExpenses.length / EXPENSES_PER_PAGE))
+  )
+  const repaymentPageShown = Math.min(
+    repaymentPage,
+    Math.max(1, Math.ceil(sortedRepayments.length / REPAYMENTS_PER_PAGE))
+  )
 
   // Register the Add Expense modal as this page's mobile FAB action
   // (active groups only — closed groups are read-only).
@@ -651,30 +687,47 @@ export default function GroupDetails() {
           </ul>
         </section>
 
-        {/* Who owes whom */}
+        {/* Who owes whom — structured table so name length never moves
+            the amount column around (esp. on mobile). */}
         {settlements.length > 0 && (
           <section aria-labelledby="settle-heading" className={sectionClass}>
             <h2 id="settle-heading" className={headingClass}>
               Who Owes Whom
             </h2>
-            <ul className="divide-y divide-primary-light/40">
-              {settlements.map((s, index) => (
-                <li key={index} className="flex items-center gap-2 px-4 py-3 text-sm">
-                  <Avatar name={s.from.full_name} colorIndex={s.from.full_name.length % 4} />
-                  <span className="font-medium text-ink">
-                    {s.from.user_id === MY_ID ? 'You' : s.from.full_name}
-                  </span>
-                  <span className="text-ink/50">pays</span>
-                  <Avatar name={s.to.full_name} colorIndex={s.to.full_name.length % 4} />
-                  <span className="font-medium text-ink">
-                    {s.to.user_id === MY_ID ? 'you' : s.to.full_name}
-                  </span>
-                  <span className="ml-auto font-semibold text-expense">
-                    {formatCurrency(s.amount)}
-                  </span>
-                </li>
-              ))}
-            </ul>
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-primary-light/50 text-left text-xs font-semibold text-ink/50">
+                  <th scope="col" className="px-4 py-2 font-semibold">From</th>
+                  <th scope="col" className="px-4 py-2 font-semibold">To</th>
+                  <th scope="col" className="px-4 py-2 text-right font-semibold">Amount</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-primary-light/40">
+                {settlements.map((s, index) => (
+                  <tr key={index}>
+                    <td className="px-4 py-3">
+                      <span className="flex items-center gap-2">
+                        <Avatar name={s.from.full_name} colorIndex={s.from.full_name.length % 4} />
+                        <span className="truncate font-medium text-ink">
+                          {s.from.user_id === MY_ID ? 'You' : s.from.full_name}
+                        </span>
+                      </span>
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className="flex items-center gap-2">
+                        <Avatar name={s.to.full_name} colorIndex={s.to.full_name.length % 4} />
+                        <span className="truncate font-medium text-ink">
+                          {s.to.user_id === MY_ID ? 'You' : s.to.full_name}
+                        </span>
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 text-right font-semibold text-expense">
+                      {formatCurrency(s.amount)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
             <div className="border-t border-primary-light/50 px-4 py-3">
               <Button variant="secondary" className="w-full" onClick={() => setRepayModalOpen(true)}>
                 Record a Repayment
@@ -709,9 +762,10 @@ export default function GroupDetails() {
               No expenses yet — add one to start splitting.
             </p>
           ) : (
+            <>
             <ul className="divide-y divide-primary-light/40">
-              {[...group.expenses]
-                .sort((a, b) => new Date(b.date) - new Date(a.date))
+              {sortedExpenses
+                .slice((expensePageShown - 1) * EXPENSES_PER_PAGE, expensePageShown * EXPENSES_PER_PAGE)
                 .map((expense) => {
                   const myShare = expense.splits.find((s) => s.user_id === MY_ID)
                   return (
@@ -757,6 +811,13 @@ export default function GroupDetails() {
                   )
                 })}
             </ul>
+            <Pagination
+              page={expensePageShown}
+              totalPages={Math.ceil(sortedExpenses.length / EXPENSES_PER_PAGE)}
+              onPageChange={setExpensePage}
+              label="Expenses pages"
+            />
+            </>
           )}
         </section>
 
@@ -767,21 +828,46 @@ export default function GroupDetails() {
               Repayments ({group.repayments.length})
             </h2>
             <ul className="divide-y divide-primary-light/40">
-              {[...group.repayments]
-                .sort((a, b) => new Date(b.date) - new Date(a.date))
+              {sortedRepayments
+                .slice((repaymentPageShown - 1) * REPAYMENTS_PER_PAGE, repaymentPageShown * REPAYMENTS_PER_PAGE)
                 .map((r) => (
                   <li key={r.id} className="flex items-center gap-2 px-4 py-3 text-sm">
                     <Check size={16} className="shrink-0 text-income" />
-                    <span className="text-ink">
+                    <span className="min-w-0 flex-1 text-ink">
                       {r.from_id === MY_ID ? 'You' : r.from_name} paid{' '}
                       {r.to_id === MY_ID ? 'you' : r.to_name}
                     </span>
-                    <span className="ml-auto font-semibold text-income">
+                    {/* Desktop: date + time; mobile: date only */}
+                    <span
+                      className="hidden shrink-0 text-xs text-ink/50 sm:inline"
+                      aria-hidden="true"
+                    >
+                      {new Date(r.date).toLocaleString('en-MY', {
+                        day: 'numeric',
+                        month: 'short',
+                        year: 'numeric',
+                        hour: 'numeric',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                    <span className="shrink-0 text-xs text-ink/50 sm:hidden">
+                      {new Date(r.date).toLocaleDateString('en-MY', {
+                        day: 'numeric',
+                        month: 'short',
+                      })}
+                    </span>
+                    <span className="shrink-0 font-semibold text-income">
                       {formatCurrency(Number(r.amount))}
                     </span>
                   </li>
                 ))}
             </ul>
+            <Pagination
+              page={repaymentPageShown}
+              totalPages={Math.ceil(sortedRepayments.length / REPAYMENTS_PER_PAGE)}
+              onPageChange={setRepaymentPage}
+              label="Repayments pages"
+            />
           </section>
         )}
 
@@ -793,48 +879,51 @@ export default function GroupDetails() {
         <RepaymentModal open={repayModalOpen} onClose={() => setRepayModalOpen(false)} group={group} />
         <InviteModal open={memberModalOpen} onClose={() => setMemberModalOpen(false)} group={group} />
 
-        {/* Group lifecycle: Close (settled groups only) / Reactivate */}
-        <section aria-label="Group lifecycle" className="pt-2">
-          {isClosed ? (
-            <div className="rounded-card border border-primary-light/60 bg-white p-5 text-center shadow-[0_8px_24px_rgba(17,17,17,0.08)]">
-              <p className="text-sm text-ink/60">
-                This group is closed. Its history stays available to every
-                member.
-              </p>
-              <Button variant="secondary" className="mt-3 w-full" onClick={() => reactivateGroup(group.id)}>
-                Reactivate Group
-              </Button>
-            </div>
-          ) : (
-            (() => {
-              const unsettled = group.members.filter(
-                (m) => m.status !== 'invited' && Number(m.net_balance) !== 0
-              )
-              const canClose = unsettled.length === 0 && group.members.some((m) => m.user_id === MY_ID)
-              return (
-                <div className="rounded-card border border-primary-light/60 bg-white p-5 text-center shadow-[0_8px_24px_rgba(17,17,17,0.08)]">
-                  <p className="text-sm text-ink/60">
-                    Done with this group? Close it to make it read-only.
-                  </p>
-                  {unsettled.length > 0 && (
-                    <p className="mt-1 text-xs text-ink/50">
-                      Settle all balances first ({unsettled.length} member
-                      {unsettled.length === 1 ? '' : 's'} still unsettled).
+        {/* Group lifecycle: owner only. Close (settled groups only) /
+            Reactivate. Members see nothing here. */}
+        {isOwner && (
+          <section aria-label="Group lifecycle" className="pt-2">
+            {isClosed ? (
+              <div className="rounded-card border border-primary-light/60 bg-white p-5 text-center shadow-[0_8px_24px_rgba(17,17,17,0.08)]">
+                <p className="text-sm text-ink/60">
+                  This group is closed. Its history stays available to every
+                  member.
+                </p>
+                <Button variant="secondary" className="mt-3 w-full" onClick={() => reactivateGroup(group.id)}>
+                  Reactivate Group
+                </Button>
+              </div>
+            ) : (
+              (() => {
+                const unsettled = group.members.filter(
+                  (m) => m.status !== 'invited' && Number(m.net_balance) !== 0
+                )
+                const canClose = unsettled.length === 0
+                return (
+                  <div className="rounded-card border border-primary-light/60 bg-white p-5 text-center shadow-[0_8px_24px_rgba(17,17,17,0.08)]">
+                    <p className="text-sm text-ink/60">
+                      Done with this group? Close it to make it read-only.
                     </p>
-                  )}
-                  <Button
-                    variant="secondary"
-                    className="mt-3 w-full"
-                    disabled={!canClose}
-                    onClick={() => setConfirmingClose(true)}
-                  >
-                    Close Group
-                  </Button>
-                </div>
-              )
-            })()
-          )}
-        </section>
+                    {unsettled.length > 0 && (
+                      <p className="mt-1 text-xs text-ink/50">
+                        Settle all balances first ({unsettled.length} member
+                        {unsettled.length === 1 ? '' : 's'} still unsettled).
+                      </p>
+                    )}
+                    <Button
+                      variant="secondary"
+                      className="mt-3 w-full"
+                      disabled={!canClose}
+                      onClick={() => setConfirmingClose(true)}
+                    >
+                      Close Group
+                    </Button>
+                  </div>
+                )
+              })()
+            )}
+          </section>
+        )}
 
         <ConfirmDialog
           open={confirmingClose}

@@ -28,6 +28,8 @@ const seededGroups = seedGroups.map((g) => ({
   ...g,
   status: g.status ?? 'active',
   invites: g.invites ?? [],
+  // Seed owner: the is_owner member (mock JSON carries no owner_id).
+  owner_id: g.owner_id ?? g.members.find((m) => m.is_owner)?.user_id,
   members: computeBalances({
     ...g,
     members: g.members.map((m) => ({ ...m, status: m.status ?? 'active' })),

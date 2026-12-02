@@ -201,7 +201,7 @@ describe('GroupDetails', () => {
     expect(screen.getByText(/settle all balances first/i)).toBeInTheDocument()
   })
 
-  it('keeps a closed group read-only and lets the owner reactivate', async () => {
+  it('keeps a closed group read-only and lets only the owner reactivate', async () => {
     const user = userEvent.setup()
     render(withProviders(<GroupDetails />, [`/groups/${INVITED_GROUP}`]))
 
@@ -210,17 +210,40 @@ describe('GroupDetails', () => {
     const acceptButton = screen.queryByRole('button', { name: 'Accept' })
     if (acceptButton) await user.click(acceptButton)
 
-    // Settled (RM 0 balances) → Close Group enabled
-    const closeSection = screen.getByLabelText('Group lifecycle')
-    const closeButton = within(closeSection).getByRole('button', { name: /close group/i })
+    // Daniel Wong owns this group — as a member I must NOT see any
+    // lifecycle controls (close/reactivate are owner-only).
+    expect(screen.queryByLabelText('Group lifecycle')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /close group/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /reactivate/i })).not.toBeInTheDocument()
+    // Actions still work for a member of an active group
+    expect(screen.getByRole('button', { name: /invite/i })).toBeInTheDocument()
+  })
+
+  it('owner closes a settled own group, sees read-only state, reactivates', async () => {
+    const user = userEvent.setup()
+    // Create a settled group I own (all balances RM 0)
+    render(withProviders(<Groups />))
+    await user.click(screen.getAllByRole('button', { name: /create group/i })[0])
+    const dialog = screen.getByRole('dialog', { name: 'Create Group' })
+    await user.type(within(dialog).getByLabelText('Group name'), 'My Close Test')
+    const picker = within(dialog).getByLabelText('Members options')
+    await user.click(within(picker).getAllByRole('button', { name: /invite/i })[0])
+    await user.click(within(dialog).getByRole('button', { name: 'Create Group' }))
+
+    // Open its details page (card links are rendered in creation order —
+    // the new group is first)
+    const cardLink = screen.getAllByRole('link', { name: /My Close Test/ })[0]
+    await user.click(cardLink)
+
+    // Settled → Close enabled; confirm dialog; closed state
+    await screen.findByText(/done with this group/i)
+    const closeButton = screen.getByRole('button', { name: /close group/i })
     expect(closeButton).toBeEnabled()
-
     await user.click(closeButton)
-    const dialog = screen.getByRole('alertdialog')
-    expect(within(dialog).getByText(/becomes read-only/i)).toBeInTheDocument()
-    await user.click(within(dialog).getByRole('button', { name: 'Close Group' }))
+    const confirmDialog = screen.getByRole('alertdialog')
+    expect(within(confirmDialog).getByText(/becomes read-only/i)).toBeInTheDocument()
+    await user.click(within(confirmDialog).getByRole('button', { name: 'Close Group' }))
 
-    // Closed: banner, no Invite/Add Expense affordances, Reactivate shown
     expect(screen.getByText(/this group is closed — history is read-only/i)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /invite/i })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /reactivate group/i })).toBeInTheDocument()
