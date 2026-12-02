@@ -2,8 +2,9 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Bell, Menu } from 'lucide-react'
 import profile from '../../data/mock/profile.json'
-import notifications from '../../data/mock/notifications.json'
+import { mockNotifications as notifications } from '../../data/mock'
 import { MobileDrawer } from './Sidebar'
+import NotificationPanel from './NotificationPanel'
 
 const AVATAR_COLORS = ['bg-primary-light', 'bg-accent/30', 'bg-teal', 'bg-periwinkle']
 
@@ -35,6 +36,7 @@ export default function Navbar({ title }) {
   const me = profile[0]
   const unreadCount = notifications.filter((n) => !n.is_read).length
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [notifOpen, setNotifOpen] = useState(false)
 
   return (
     <header className="sticky top-0 z-30 flex items-center gap-3 border-b border-primary-light/60 bg-white/80 px-4 py-3 backdrop-blur sm:px-6">
@@ -53,6 +55,8 @@ export default function Navbar({ title }) {
         <button
           type="button"
           aria-label={`Notifications (${unreadCount} unread)`}
+          aria-expanded={notifOpen}
+          onClick={() => setNotifOpen((v) => !v)}
           className="relative flex h-10 w-10 items-center justify-center rounded-full text-ink/60 transition hover:bg-periwinkle/50 hover:text-ink"
         >
           <Bell size={20} />
@@ -74,6 +78,7 @@ export default function Navbar({ title }) {
       </div>
 
       <MobileDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />
+      <NotificationPanel open={notifOpen} onClose={() => setNotifOpen(false)} />
     </header>
   )
 }
