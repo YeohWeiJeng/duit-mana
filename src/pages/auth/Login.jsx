@@ -37,16 +37,19 @@ export default function Login() {
     }
   }
 
+  const inputClass =
+    'w-full rounded-xl border border-primary-light bg-white px-4 py-3 text-ink placeholder-ink/40 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20'
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-950 px-4">
+    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-primary-light/60 via-[#F0F7FB] to-periwinkle/60 px-4 py-10">
       <div className="w-full max-w-md">
         {/* Logo / App name */}
         <div className="mb-8 text-center">
-          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-500">
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary shadow-[0_8px_24px_rgba(62,54,176,0.35)]">
             <Wallet className="h-7 w-7 text-white" />
           </div>
-          <h1 className="text-3xl font-bold text-white">Duit Mana?</h1>
-          <p className="mt-2 text-slate-400">
+          <h1 className="text-3xl font-bold text-ink">Duit Mana?</h1>
+          <p className="mt-2 text-ink/60">
             Log in to track where your money goes
           </p>
         </div>
@@ -54,18 +57,18 @@ export default function Login() {
         {/* Login form */}
         <form
           onSubmit={handleSubmit}
-          className="rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-lg"
+          className="rounded-3xl border border-white bg-white/90 p-6 shadow-[0_8px_24px_rgba(17,17,17,0.08)] backdrop-blur sm:p-8"
         >
           {error && (
-            <div className="mb-4 rounded-lg bg-red-500/10 border border-red-500/30 px-4 py-3 text-sm text-red-400">
+            <div
+              role="alert"
+              className="mb-4 rounded-xl border border-expense/30 bg-expense/10 px-4 py-3 text-sm text-expense"
+            >
               {error}
             </div>
           )}
 
-          <label
-            htmlFor="email"
-            className="mb-1 block text-sm font-medium text-slate-300"
-          >
+          <label htmlFor="email" className="mb-1 block text-sm font-medium text-ink/80">
             Email
           </label>
           <input
@@ -74,13 +77,10 @@ export default function Login() {
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             placeholder="you@example.com"
-            className="mb-4 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2.5 text-white placeholder-slate-500 outline-none focus:border-emerald-500"
+            className={`mb-4 ${inputClass}`}
           />
 
-          <label
-            htmlFor="password"
-            className="mb-1 block text-sm font-medium text-slate-300"
-          >
+          <label htmlFor="password" className="mb-1 block text-sm font-medium text-ink/80">
             Password
           </label>
           <div className="relative mb-6">
@@ -90,12 +90,12 @@ export default function Login() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Your password"
-              className="w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2.5 pr-12 text-white placeholder-slate-500 outline-none focus:border-emerald-500"
+              className={inputClass}
             />
             <button
               type="button"
               onClick={() => setShowPassword(!showPassword)}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300"
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-ink/40 hover:text-ink/70"
               aria-label={showPassword ? 'Hide password' : 'Show password'}
             >
               {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
@@ -105,7 +105,7 @@ export default function Login() {
           <button
             type="submit"
             disabled={loading}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-500 px-4 py-2.5 font-semibold text-white hover:bg-emerald-600 disabled:opacity-60"
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 py-3 font-semibold text-white transition hover:bg-primary/90 disabled:opacity-60"
           >
             {loading ? (
               <Loader2 className="h-5 w-5 animate-spin" />
@@ -116,9 +116,9 @@ export default function Login() {
           </button>
         </form>
 
-        <p className="mt-6 text-center text-sm text-slate-400">
+        <p className="mt-6 text-center text-sm text-ink/60">
           Don't have an account?{' '}
-          <Link to="/register" className="font-semibold text-emerald-400 hover:text-emerald-300">
+          <Link to="/register" className="font-semibold text-primary hover:text-primary/80">
             Register
           </Link>
         </p>
