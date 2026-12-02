@@ -1,5 +1,6 @@
 import transactions from './transactions.json'
 import groups from './groups.json'
+import posts from './posts.json'
 import profile from './profile.json'
 import notifications from './notifications.json'
 
@@ -43,3 +44,13 @@ export const mockNotifications = notifications.map((n, index) => ({
   ...n,
   created_at: daysAgo(index === 0 ? 0 : index * 2, 9),
 }))
+
+// Posts are hours old (not days) so the feed looks fresh. _days_ago still
+// supported for posts that should be older.
+export const mockPosts = posts.map((post, index) => {
+  const { _days_ago, _hour, ...rest } = post
+  return {
+    ...rest,
+    created_at: daysAgo(_days_ago ?? 0, _hour ?? 20 - index * 2, 15),
+  }
+})
