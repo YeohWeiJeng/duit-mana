@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { LogOut, Plus, Wallet, X } from 'lucide-react'
 import { useAuth } from '../../contexts/AuthContext'
@@ -146,7 +147,10 @@ export function MobileDrawer({ open, onClose }) {
     navigate('/login')
   }
 
-  return (
+  // Rendered through a portal at the body level: the navbar's backdrop-blur
+  // would otherwise become the containing block for this fixed overlay and
+  // confine it to the navbar strip instead of the whole viewport.
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
@@ -202,7 +206,8 @@ export function MobileDrawer({ open, onClose }) {
           <LogOut size={18} />
           Log Out
         </button>
-      </div>
-    </div>
+        </div>
+    </div>,
+    document.body
   )
 }
