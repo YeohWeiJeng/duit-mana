@@ -1,9 +1,10 @@
 /**
  * Custom dropdown replacing native <select> (which renders its option
  * popup outside the modal/viewport on mobile). Portal-rendered list,
- * keyboard + outside-click + Escape closing, styled to the theme.
+ * outside-click + Escape closing, opens upward when near the viewport
+ * bottom, styled to the theme.
  */
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ChevronDown } from 'lucide-react'
 
@@ -16,54 +17,50 @@ export default function Dropdown({
   minWidth = '8rem',
 }) {
   const [open, setOpen] = useState(false)
-  const [, setDropUp] = useState(false)
   const [listPos, setListPos] = useState(null)
   const buttonRef = useRef(null)
-  const listRef = useRef(null)
 
   const selected = options.find((o) => o.value === value)
 
-  // Close on outside click / Escape while measuring space to open
-  // upward when the list would overflow the viewport bottom.
-  useEffect(() => {
-    if (!open) return
-    function onDocClick(e) {
-      if (
-        buttonRef.current?.contains(e.target) ||
-        listRef.current?.contains(e.target)
-      ) {
-        return
-      }
-      setOpen(false)
-    }
-    function onKey(e) {
-      if (e.key === 'Escape') setOpen(false)
-    }
-    document.addEventListener('mousedown', onDocClick)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', onDocClick)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [open])
-
-  // Measure and freeze the list position when opening (refs are only
-  // touched inside effects — never during render).
-  useEffect(() => {
-    if (!open || !buttonRef.current) return
+  const measure = useCallback(() => {
+    if (!buttonRef.current) return
     const rect = buttonRef.current.getBoundingClientRect()
     const estimatedHeight = Math.min(options.length, 8) * 36 + 16
     const up =
       rect.bottom + estimatedHeight > window.innerHeight &&
       rect.top > estimatedHeight
-    setDropUp(up)
     setListPos({
-      left: align === 'right' ? Math.max(8, rect.right - 220) : rect.left,
+      left:
+        align === 'right'
+          ? Math.max(8, rect.right - Math.max(220, rect.width))
+          : rect.left,
       bottom: up ? window.innerHeight - rect.top + 4 : undefined,
       top: up ? undefined : rect.bottom + 4,
     })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open])
+  }, [align, options.length])
+
+  // Measure synchronously after the open paint so the list never appears
+  // at a stale position (e.g. under the neighbouring picker).
+  useEffect(() => {
+    if (!open) return
+    measure()
+    function onDocClick(e) {
+      if (buttonRef.current?.contains(e.target)) return
+      if (document.querySelector('[role="listbox"]')?.contains(e.target)) return
+      setOpen(false)
+    }
+    function onKey(e) {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    window.addEventListener('resize', measure)
+    document.addEventListener('mousedown', onDocClick)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('resize', measure)
+      document.removeEventListener('mousedown', onDocClick)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open, measure])
 
   return (
     <>
@@ -87,7 +84,6 @@ export default function Dropdown({
         listPos &&
         createPortal(
           <ul
-            ref={listRef}
             role="listbox"
             aria-label={label}
             style={{ ...listPos, position: 'fixed', minWidth, maxHeight: 288 }}

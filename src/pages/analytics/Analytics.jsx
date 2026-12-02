@@ -1,8 +1,11 @@
 /**
  * Analytics page — charts over the user's personal transactions in the
- * mockup theme. The period is chosen as separate Month + Year dropdowns
- * (or All Time); the trend uses the same pickers for its 6-month window
- * start. Group debt details expand independently per section.
+ * mockup theme.
+ *
+ * Period model: pick a YEAR first, then optionally a MONTH. With only a
+ * year selected the summary covers the whole year; picking a month narrows
+ * it to that month. "All Time" shows every transaction. The monthly trend
+ * has its own start-month pickers (fixed 6-month window).
  * Demo data comes from the mock transactions (normalised to "now").
  */
 import { useEffect, useMemo, useState } from 'react'
@@ -39,17 +42,12 @@ const DONUT_COLORS = [
   '#111111', '#E5484D', '#30A46C',
 ]
 
-/** Year options: the nearest 5 years ending at the newest record (or the
-    current year if records are newer), per the team's filter spec. */
+/** Every year that actually has transaction records (newest first). */
 function availableYears() {
-  const newestRecord = transactions.reduce(
-    (max, t) => Math.max(max, new Date(t.transaction_date).getFullYear()),
-    0
+  const years = new Set(
+    transactions.map((t) => new Date(t.transaction_date).getFullYear())
   )
-  const newest = Math.max(newestRecord, new Date().getFullYear())
-  const years = []
-  for (let y = newest; y > newest - 5; y--) years.push(y)
-  return years
+  return [...years].sort((a, b) => b - a)
 }
 
 function monthKey(year, month) {
@@ -57,31 +55,30 @@ function monthKey(year, month) {
 }
 
 function monthLabel(key) {
-  const [year, month] = key.split('-').map(Number)
-  return `${MONTHS[month - 1]} ${year}`
+  const [y, m] = key.split('-').map(Number)
+  return `${MONTHS[m - 1]} ${y}`
 }
 
 function shortMonthLabel(key) {
-  const [, month] = key.split('-').map(Number)
-  return MONTHS[month - 1].slice(0, 3)
+  const [, m] = key.split('-').map(Number)
+  return MONTHS[m - 1].slice(0, 3)
 }
 
 function monthStart(key) {
-  const [year, month] = key.split('-').map(Number)
-  return new Date(year, month - 1, 1)
+  const [y, m] = key.split('-').map(Number)
+  return new Date(y, m - 1, 1)
 }
 
 function monthEnd(key) {
-  const [year, month] = key.split('-').map(Number)
-  return new Date(year, month, 1)
+  const [y, m] = key.split('-').map(Number)
+  return new Date(y, m, 1)
 }
 
-/** Six consecutive month keys starting at startKey (chronological). */
 function sixMonthWindow(startKey) {
-  const [year, month] = startKey.split('-').map(Number)
+  const [y, m] = startKey.split('-').map(Number)
   const keys = []
   for (let i = 0; i < 6; i++) {
-    const d = new Date(year, month - 1 + i, 1)
+    const d = new Date(y, m - 1 + i, 1)
     keys.push(monthKey(d.getFullYear(), d.getMonth()))
   }
   return keys
@@ -106,12 +103,12 @@ function ChartCard({ title, children }) {
 const tooltipStyle = {
   borderRadius: '0.75rem',
   border: '1px solid #A6DEF7',
-  fontFamily: 'Poppins, sans-serif',
+  fontFamily: "'Poppins', sans-serif",
   fontSize: '0.8rem',
 }
 
-/** Combined Month+Year pickers sharing one selected month key. */
-function MonthYearPicker({ year, month, onYear, onMonth, startLabel }) {
+/** Combined Year→Month pickers. Year selects first; month narrows it. */
+function YearMonthPicker({ year, month, onYear, onMonth, startLabel }) {
   const years = useMemo(() => availableYears(), [])
   const yearOptions = years.map((y) => ({ value: String(y), label: String(y) }))
   const monthOptions = MONTHS.map((name, index) => ({
@@ -125,18 +122,18 @@ function MonthYearPicker({ year, month, onYear, onMonth, startLabel }) {
         <span className="text-xs font-medium text-ink/50">{startLabel}</span>
       )}
       <Dropdown
-        label={startLabel ? 'Trend start month' : 'Select month'}
-        options={monthOptions}
-        value={String(month)}
-        onChange={(v) => onMonth(Number(v))}
-        minWidth="8.5rem"
-      />
-      <Dropdown
         label={startLabel ? 'Trend start year' : 'Select year'}
         options={yearOptions}
         value={String(year)}
         onChange={(v) => onYear(Number(v))}
         minWidth="6rem"
+      />
+      <Dropdown
+        label={startLabel ? 'Trend start month' : 'Select month'}
+        options={monthOptions}
+        value={String(month)}
+        onChange={(v) => onMonth(Number(v))}
+        minWidth="8.5rem"
         align="right"
       />
     </div>
@@ -144,28 +141,39 @@ function MonthYearPicker({ year, month, onYear, onMonth, startLabel }) {
 }
 
 export default function Analytics() {
-  const now = new Date()
-  const [year, setYear] = useState(now.getFullYear())
-  const [month, setMonth] = useState(now.getMonth())
-  const [trend, setTrend] = useState({
-    year: now.getFullYear(),
-    month: now.getMonth(),
-  })
+  const years = useMemo(() => availableYears(), [])
+  const [year, setYear] = useState(years[0])
+  // null = whole year summary; a number = that month only
+  const [month, setMonth] = useState(null)
+  const [allTime, setAllTime] = useState(false)
+  const [trend, setTrend] = useState({ year: years[0], month: new Date().getMonth() })
   const [showOweDetails, setShowOweDetails] = useState(false)
   const [showOwedDetails, setShowOwedDetails] = useState(false)
   const [groups, setGroups] = useState(getGroups)
   useEffect(() => subscribe(setGroups), [])
 
-  const selectedKey = monthKey(year, month)
   const inMonth = (t, key) => {
     const d = new Date(t.transaction_date)
     return d >= monthStart(key) && d < monthEnd(key)
   }
 
-  const periodTx = useMemo(
-    () => (month === 'all' ? transactions : transactions.filter((t) => inMonth(t, selectedKey))),
-    [selectedKey, month]
-  )
+  // Period transactions: all time / whole year / single month
+  const periodTx = useMemo(() => {
+    if (allTime) return transactions
+    if (month === null) {
+      return transactions.filter(
+        (t) => new Date(t.transaction_date).getFullYear() === year
+      )
+    }
+    return transactions.filter((t) => inMonth(t, monthKey(year, month)))
+  }, [allTime, year, month])
+
+  const periodLabel = allTime
+    ? 'All time'
+    : month === null
+      ? `the whole of ${year}`
+      : monthLabel(monthKey(year, month))
+
   const expenses = useMemo(
     () => periodTx.filter((t) => t.transaction_type === 'expense'),
     [periodTx]
@@ -235,52 +243,50 @@ export default function Analytics() {
   return (
     <MainLayout title="Analytics">
       <div className="mx-auto max-w-5xl space-y-4">
-        {/* Summary strip: pickers, then "Showing …", then in/out */}
+        {/* Summary strip: Year→Month pickers, All Time, then Showing */}
         <div className="rounded-card border border-primary-light/60 bg-white p-4 shadow-[0_8px_24px_rgba(17,17,17,0.08)]">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-            <MonthYearPicker
+            <YearMonthPicker
               year={year}
               month={month}
               onYear={setYear}
               onMonth={setMonth}
             />
-            <div className="flex items-center gap-2 sm:ml-auto">
-              <p className="text-sm text-ink/60">
-                Showing:{' '}
-                <span className="font-semibold text-ink">{monthLabel(selectedKey)}</span>
-              </p>
-              <button
-                type="button"
-                aria-pressed={month === 'all'}
-                onClick={() => setMonth(month === 'all' ? now.getMonth() : 'all')}
-                className={`rounded-full px-3 py-1.5 text-sm font-medium transition ${
-                  month === 'all'
-                    ? 'bg-primary text-white'
-                    : 'border border-primary-light text-ink/60 hover:text-ink'
-                }`}
-              >
-                All Time
-              </button>
-            </div>
-            {/* Desktop: in/out inline after the Showing words */}
-            <p className="hidden text-sm sm:block">
-              <span className="font-semibold text-income">
-                +{formatCurrency(totalIncome)} in
-              </span>{' '}
-              <span className="text-ink/40">/</span>{' '}
-              <span className="font-semibold text-expense">
-                −{formatCurrency(totalExpense)} out
-              </span>
-            </p>
+            <button
+              type="button"
+              aria-pressed={allTime}
+              onClick={() => setAllTime((v) => !v)}
+              className={`rounded-full px-3 py-1.5 text-sm font-medium transition sm:ml-auto ${
+                allTime
+                  ? 'bg-primary text-white'
+                  : 'border border-primary-light text-ink/60 hover:text-ink'
+              }`}
+            >
+              All Time
+            </button>
           </div>
 
-          {/* Mobile: Showing: … row, then centered in | out with separator */}
-          <div className="mt-3 border-t border-primary-light/40 pt-3 sm:hidden">
-            <p className="text-sm text-ink/60">
+          {/* Desktop: Showing + in/out inline */}
+          <div className="mt-3 hidden items-center gap-2 text-sm sm:flex">
+            <p className="text-ink/60">
               Showing:{' '}
-              <span className="font-semibold text-ink">
-                {month === 'all' ? 'All time' : monthLabel(selectedKey)}
-              </span>
+              <span className="font-semibold text-ink">{periodLabel}</span>
+            </p>
+            <span className="font-semibold text-income">
+              +{formatCurrency(totalIncome)} in
+            </span>
+            <span className="text-ink/40">/</span>
+            <span className="font-semibold text-expense">
+              −{formatCurrency(totalExpense)} out
+            </span>
+          </div>
+
+          {/* Mobile: centered Showing row, then in | out with separator.
+              All Time already sits in the first row, so no duplicate. */}
+          <div className="mt-3 border-t border-primary-light/40 pt-3 sm:hidden">
+            <p className="text-center text-sm text-ink/60">
+              Showing:{' '}
+              <span className="font-semibold text-ink">{periodLabel}</span>
             </p>
             <div className="mt-2 flex items-center justify-center gap-3 text-sm">
               <span className="font-semibold text-income">
@@ -356,7 +362,7 @@ export default function Analytics() {
               <span className="text-base font-semibold text-ink">
                 Monthly Trend (6 months)
               </span>
-              <MonthYearPicker
+              <YearMonthPicker
                 year={trend.year}
                 month={trend.month}
                 onYear={(y) => setTrend((t) => ({ ...t, year: y }))}

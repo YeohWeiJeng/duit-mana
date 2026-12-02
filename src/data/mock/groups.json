@@ -87,8 +87,48 @@
       { "user_id": "a1b2c3d4-0001-4000-8000-000000000001", "full_name": "Shou Xian", "is_owner": false, "net_balance": "0.00" },
       { "user_id": "b2c3d4e5-0001-4000-8000-000000000005", "full_name": "Daniel Wong", "is_owner": true, "net_balance": "0.00" }
     ],
-    "expenses": [],
-    "repayments": [],
+    "expenses": [
+      {
+        "id": "55555555-0000-4000-8000-000000000003",
+        "payer_id": "b2c3d4e5-0001-4000-8000-000000000005",
+        "payer_name": "Daniel Wong",
+        "description": "FYP poster printing",
+        "amount": "45.00",
+        "split_mode": "equal",
+        "_days_ago": 4,
+        "_hour": 15,
+        "splits": [
+          { "user_id": "a1b2c3d4-0001-4000-8000-000000000001", "full_name": "Shou Xian", "amount": "22.50" },
+          { "user_id": "b2c3d4e5-0001-4000-8000-000000000005", "full_name": "Daniel Wong", "amount": "22.50" }
+        ]
+      },
+      {
+        "id": "55555555-0000-4000-8000-000000000004",
+        "payer_id": "a1b2c3d4-0001-4000-8000-000000000001",
+        "payer_name": "Shou Xian",
+        "description": "Presentation binder & clips",
+        "amount": "12.00",
+        "split_mode": "equal",
+        "_days_ago": 3,
+        "_hour": 11,
+        "splits": [
+          { "user_id": "a1b2c3d4-0001-4000-8000-000000000001", "full_name": "Shou Xian", "amount": "6.00" },
+          { "user_id": "b2c3d4e5-0001-4000-8000-000000000005", "full_name": "Daniel Wong", "amount": "6.00" }
+        ]
+      }
+    ],
+    "repayments": [
+      {
+        "id": "66666666-0000-4000-8000-000000000004",
+        "from_id": "a1b2c3d4-0001-4000-8000-000000000001",
+        "from_name": "Shou Xian",
+        "to_id": "b2c3d4e5-0001-4000-8000-000000000005",
+        "to_name": "Daniel Wong",
+        "amount": "10.00",
+        "_days_ago": 2,
+        "_hour": 20
+      }
+    ],
     "created_at": "2026-11-28T14:00:00+08:00"
   }
 ]
