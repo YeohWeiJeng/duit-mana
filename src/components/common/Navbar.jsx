@@ -39,7 +39,7 @@ export default function Navbar({ title }) {
   const [notifOpen, setNotifOpen] = useState(false)
 
   return (
-    <header className="fixed inset-x-0 top-0 z-30 flex items-center gap-3 border-b border-primary-light/60 bg-white/90 px-4 py-3 backdrop-blur sm:px-6 md:left-20 lg:left-60">
+    <header className="z-30 flex shrink-0 items-center gap-3 border-b border-primary-light/60 bg-white/90 px-4 py-3 backdrop-blur sm:px-6">
       <button
         type="button"
         aria-label="Open menu"
