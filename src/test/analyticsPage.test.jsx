@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 
@@ -25,7 +25,7 @@ function withProviders(ui) {
 }
 
 describe('Analytics page', () => {
-  it('renders all chart cards, month picker and trend picker', async () => {
+  it('renders chart cards, separate month/year pickers and All Time', async () => {
     render(withProviders(<Analytics />))
 
     expect(screen.getByText('Income vs Expense')).toBeInTheDocument()
@@ -34,52 +34,78 @@ describe('Analytics page', () => {
     expect(screen.getByText('Spending by Account')).toBeInTheDocument()
     expect(screen.getByText('Group Debts')).toBeInTheDocument()
 
-    // Month picker + All Time toggle + trend start picker
-    expect(screen.getByLabelText('Select month')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'All Time' })).toBeInTheDocument()
+    // Two sets of pickers: summary + trend, each with month and year
+    expect(screen.getAllByLabelText('Select month')).toHaveLength(1)
+    expect(screen.getAllByLabelText('Select year')).toHaveLength(1)
     expect(screen.getByLabelText('Trend start month')).toBeInTheDocument()
-    // Recharts renders SVG — verify the chart containers exist
+    expect(screen.getByLabelText('Trend start year')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'All Time' })).toBeInTheDocument()
+    // Starting-month label on the trend pickers
+    expect(screen.getByText('Starting month:')).toBeInTheDocument()
+    // Three chart containers
     expect(document.querySelectorAll('.recharts-responsive-container')).toHaveLength(3)
   })
 
-  it('picks a different month and updates totals', async () => {
+  it('toggles All Time and shows all-time totals', async () => {
     const user = userEvent.setup()
     render(withProviders(<Analytics />))
 
-    // All Time includes the RM 300 income
     await user.click(screen.getByRole('button', { name: 'All Time' }))
-    expect(screen.getByText(/\+RM 300\.00/)).toBeInTheDocument()
-
-    // Back to a concrete month via the picker (current month is default)
-    const picker = screen.getByLabelText('Select month')
-    const currentMonth = picker.value
-    await user.selectOptions(picker, currentMonth)
-    expect(screen.queryByText('All time')).not.toBeInTheDocument()
+    expect(screen.getAllByText(/[+]RM 300[.]00 in/).length).toBe(2) // desktop + mobile strips
+    // Button becomes active; clicking again returns to the current month
+    expect(screen.getByRole('button', { name: 'All Time' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
   })
 
-  it('changes the trend window when the start month changes', async () => {
+  it('year options are the nearest 5 years', async () => {
     const user = userEvent.setup()
     render(withProviders(<Analytics />))
 
-    // The visible 6-month range line updates with the picker
+    await user.click(screen.getByLabelText('Select year'))
+    const listbox = screen.getByRole('listbox', { name: 'Select year' })
+    const options = within(listbox).getAllByRole('option')
+    expect(options).toHaveLength(5)
+    const now = new Date().getFullYear()
+    expect(within(listbox).getByRole('option', { name: String(now) })).toBeInTheDocument()
+    expect(
+      within(listbox).getByRole('option', { name: String(now - 4) })
+    ).toBeInTheDocument()
+  })
+
+  it('changes the trend window via the start-month pickers', async () => {
+    const user = userEvent.setup()
+    render(withProviders(<Analytics />))
+
     const rangeBefore = screen.getByText(/–/).textContent
-    const picker = screen.getByLabelText('Trend start month')
-    await user.selectOptions(picker, picker.options[picker.options.length - 1].value)
+    // Move the trend start back a year
+    await user.click(screen.getByLabelText('Trend start year'))
+    const yearList = screen.getByRole('listbox', { name: 'Trend start year' })
+    await user.click(
+      within(yearList).getByRole('option', {
+        name: String(new Date().getFullYear() - 1),
+      })
+    )
     expect(screen.getByText(/–/).textContent).not.toBe(rangeBefore)
   })
 
-  it('expands group debt details listing groups and amounts', async () => {
+  it('expands You owe and Owed to you details independently', async () => {
     const user = userEvent.setup()
     render(withProviders(<Analytics />))
 
-    // Collapsed by default: group names hidden
-    expect(screen.queryByText(/Frenz Dinner Club/)).not.toBeInTheDocument()
+    // Collapsed by default
+    expect(screen.queryByText('Frenz Dinner Club')).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Toggle debt details' }))
-    // Detail rows list group name and amount as separate cells
+    // Expand only "You owe"
+    await user.click(screen.getByRole('button', { name: /toggle owed by you/i }))
     expect(screen.getByText('Frenz Dinner Club')).toBeInTheDocument()
-    expect(screen.getAllByText('RM 10.00').length).toBeGreaterThan(0)
-    expect(screen.getByText('You owe')).toBeInTheDocument()
-    expect(screen.getByText('Owed to you')).toBeInTheDocument()
+    // "Owed to you" still collapsed (shows its empty state only when open)
+    expect(screen.queryByText('Nobody owes you right now.')).not.toBeInTheDocument()
+
+    // Expand "Owed to you" separately
+    await user.click(screen.getByRole('button', { name: /toggle owed to you/i }))
+    expect(screen.getByText('Nobody owes you right now.')).toBeInTheDocument()
   })
 })
+
