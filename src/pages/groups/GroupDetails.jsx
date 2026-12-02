@@ -697,12 +697,12 @@ export default function GroupDetails() {
             <div className="overflow-x-auto">
               <table className="w-full min-w-[20rem] text-sm">
                 <thead>
-                  {/* Desktop: left-aligned (side-by-side avatar+name);
-                      mobile: centered (avatar above name) */}
-                  <tr className="border-b border-primary-light/50 text-left text-xs font-semibold text-ink/50 sm:text-center">
-                    <th scope="col" className="px-4 py-2 font-semibold">From</th>
-                    <th scope="col" className="px-4 py-2 font-semibold">To</th>
-                    <th scope="col" className="pr-5 pl-3 py-2 text-right font-semibold sm:pr-4">
+                  {/* Mobile: centered (avatar above name, saves width);
+                      desktop (sm:): left-aligned side-by-side avatar+name */}
+                  <tr className="border-b border-primary-light/50 text-center text-xs font-semibold text-ink/50 sm:text-left">
+                    <th scope="col" className="px-3 py-2 font-semibold sm:px-4">From</th>
+                    <th scope="col" className="px-3 py-2 font-semibold sm:px-4">To</th>
+                    <th scope="col" className="pr-6 pl-3 py-2 text-right font-semibold sm:pr-4 sm:pl-3">
                       Amount
                     </th>
                   </tr>
@@ -710,18 +710,18 @@ export default function GroupDetails() {
                 <tbody className="divide-y divide-primary-light/40">
                   {settlements.map((s, index) => (
                     <tr key={index}>
-                      <td className="px-4 py-3 sm:px-3 sm:py-3 sm:text-center">
-                        <span className="flex items-center gap-2 sm:flex-col sm:items-center sm:gap-1">
+                      <td className="px-3 py-3 text-center sm:px-4 sm:text-left">
+                        <span className="flex flex-col items-center gap-1 sm:flex-row sm:items-center sm:gap-2">
                           <Avatar name={s.from.full_name} colorIndex={s.from.full_name.length % 4} />
-                          <span className="min-w-0 flex-1 truncate font-medium text-ink sm:max-w-[6rem] sm:flex-none">
+                          <span className="max-w-[6rem] truncate font-medium text-ink sm:max-w-none sm:flex-1">
                             {s.from.user_id === MY_ID ? 'You' : s.from.full_name}
                           </span>
                         </span>
                       </td>
-                      <td className="px-4 py-3 sm:px-3 sm:py-3 sm:text-center">
-                        <span className="flex items-center gap-2 sm:flex-col sm:items-center sm:gap-1">
+                      <td className="px-3 py-3 text-center sm:px-4 sm:text-left">
+                        <span className="flex flex-col items-center gap-1 sm:flex-row sm:items-center sm:gap-2">
                           <Avatar name={s.to.full_name} colorIndex={s.to.full_name.length % 4} />
-                          <span className="min-w-0 flex-1 truncate font-medium text-ink sm:max-w-[6rem] sm:flex-none">
+                          <span className="max-w-[6rem] truncate font-medium text-ink sm:max-w-none sm:flex-1">
                             {s.to.user_id === MY_ID ? 'You' : s.to.full_name}
                           </span>
                         </span>
