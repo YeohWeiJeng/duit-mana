@@ -697,33 +697,38 @@ export default function GroupDetails() {
             <div className="overflow-x-auto">
               <table className="w-full min-w-[20rem] text-sm">
                 <thead>
-                  <tr className="border-b border-primary-light/50 text-center text-xs font-semibold text-ink/50">
-                    <th scope="col" className="px-3 py-2 font-semibold">From</th>
-                    <th scope="col" className="px-3 py-2 font-semibold">To</th>
-                    <th scope="col" className="px-3 py-2 text-right font-semibold">Amount</th>
+                  {/* Desktop: left-aligned (side-by-side avatar+name);
+                      mobile: centered (avatar above name) */}
+                  <tr className="border-b border-primary-light/50 text-left text-xs font-semibold text-ink/50 sm:text-center">
+                    <th scope="col" className="px-4 py-2 font-semibold">From</th>
+                    <th scope="col" className="px-4 py-2 font-semibold">To</th>
+                    <th scope="col" className="pr-5 pl-3 py-2 text-right font-semibold sm:pr-4">
+                      Amount
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-primary-light/40">
                   {settlements.map((s, index) => (
                     <tr key={index}>
-                      <td className="px-3 py-3 text-center">
-                        {/* Avatar above the name saves width on mobile */}
-                        <span className="flex flex-col items-center gap-1">
+                      <td className="px-4 py-3 sm:px-3 sm:py-3 sm:text-center">
+                        <span className="flex items-center gap-2 sm:flex-col sm:items-center sm:gap-1">
                           <Avatar name={s.from.full_name} colorIndex={s.from.full_name.length % 4} />
-                          <span className="max-w-[6rem] truncate font-medium text-ink">
+                          <span className="min-w-0 flex-1 truncate font-medium text-ink sm:max-w-[6rem] sm:flex-none">
                             {s.from.user_id === MY_ID ? 'You' : s.from.full_name}
                           </span>
                         </span>
                       </td>
-                      <td className="px-3 py-3 text-center">
-                        <span className="flex flex-col items-center gap-1">
+                      <td className="px-4 py-3 sm:px-3 sm:py-3 sm:text-center">
+                        <span className="flex items-center gap-2 sm:flex-col sm:items-center sm:gap-1">
                           <Avatar name={s.to.full_name} colorIndex={s.to.full_name.length % 4} />
-                          <span className="max-w-[6rem] truncate font-medium text-ink">
+                          <span className="min-w-0 flex-1 truncate font-medium text-ink sm:max-w-[6rem] sm:flex-none">
                             {s.to.user_id === MY_ID ? 'You' : s.to.full_name}
                           </span>
                         </span>
                       </td>
-                      <td className="whitespace-nowrap px-3 py-3 text-right font-semibold text-expense">
+                      {/* Extra right padding on mobile keeps the amount
+                          visually balanced with the From column's left edge */}
+                      <td className="pr-6 pl-3 py-3 text-right font-semibold whitespace-nowrap text-expense sm:px-3">
                         {formatCurrency(s.amount)}
                       </td>
                     </tr>

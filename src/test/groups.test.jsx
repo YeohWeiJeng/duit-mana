@@ -44,9 +44,9 @@ describe('Groups list', () => {
 
     expect(screen.getByText('Frenz Dinner Club')).toBeInTheDocument()
     expect(screen.getByText('FYP Group 4')).toBeInTheDocument()
-    // Recomputed: my shares −35, I paid +20, repaid +10 → −5
+    // Recomputed: shares −35, paid +20, repaid out +10, received −5 → −10
     expect(
-      screen.getAllByText((_, el) => el?.textContent === '−RM 5.00').length
+      screen.getAllByText((_, el) => el?.textContent === '−RM 10.00').length
     ).toBeGreaterThan(0)
     expect(screen.getByText(/pays wei jeng/i)).toBeInTheDocument()
   })
