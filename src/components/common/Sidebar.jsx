@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { cloneElement, useContext, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { LogOut, Plus, Wallet, X } from 'lucide-react'
 import { useAuth } from '../../contexts/AuthContext'
 import Modal from './Modal'
+import { FabContext } from './FabContext'
 import { NAV_ITEMS, PRIMARY_TABS, FAB_ACTIONS } from './navItems'
 
 const activeClass =
@@ -62,13 +63,19 @@ export function DesktopSidebar() {
 
 /**
  * Mobile: bottom tab bar with four destination tabs and a raised center
- * quick-action button (FAB). The FAB opens a placeholder modal on the
- * current page's main action until each module phase builds the real form.
+ * quick-action button (FAB). Pages can override the FAB modal through
+ * FabContext (label + content); otherwise a placeholder modal opens.
  */
 export function MobileTabBar() {
   const location = useLocation()
+  const { action: pageAction } = useContext(FabContext) ?? {}
   const [fabOpen, setFabOpen] = useState(false)
-  const fabAction = FAB_ACTIONS[location.pathname]
+  const defaultAction = FAB_ACTIONS[location.pathname]
+  const fabAction = pageAction ?? (defaultAction ? { ...defaultAction, content: null } : null)
+
+  function closeFab() {
+    setFabOpen(false)
+  }
 
   return (
     <nav
@@ -96,11 +103,17 @@ export function MobileTabBar() {
         <TabLink key={item.to} item={item} />
       ))}
 
-      <Modal open={fabOpen} onClose={() => setFabOpen(false)} title={fabAction?.label}>
-        <p className="text-sm text-ink/60">
-          This quick action gets its real form in the module phases of the UI build.
-        </p>
-      </Modal>
+      {fabAction && fabAction.content ? (
+        // Page-provided modal (clone keeps its own open/close state working
+        // through the context-free copy of onClose).
+        cloneElement(fabAction.content, { open: fabOpen, onClose: closeFab })
+      ) : (
+        <Modal open={fabOpen} onClose={closeFab} title={fabAction?.label}>
+          <p className="text-sm text-ink/60">
+            This quick action gets its real form in the module phases of the UI build.
+          </p>
+        </Modal>
+      )}
     </nav>
   )
 }

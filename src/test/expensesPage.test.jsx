@@ -1,0 +1,155 @@
+import { describe, it, expect, vi } from 'vitest'
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router-dom'
+
+vi.mock('../lib/supabaseClient', () => ({
+  supabase: {
+    auth: {
+      getSession: vi.fn().mockResolvedValue({ data: { session: null } }),
+      onAuthStateChange: vi.fn(() => ({ data: { subscription: { unsubscribe: vi.fn() } } })),
+      signOut: vi.fn(),
+    },
+  },
+}))
+
+import { AuthProvider } from '../contexts/AuthContext'
+import Expenses from '../pages/expenses/Expenses'
+import AddTransactionModal from '../components/common/AddTransactionModal'
+
+function withProviders(ui, initialEntries = ['/expenses']) {
+  return (
+    <MemoryRouter initialEntries={initialEntries}>
+      <AuthProvider>{ui}</AuthProvider>
+    </MemoryRouter>
+  )
+}
+
+describe('Expenses list page', () => {
+  it('renders search, filter tabs and all mock transactions', async () => {
+    render(withProviders(<Expenses />))
+
+    expect(screen.getByLabelText('Search transactions')).toBeInTheDocument()
+    const tablist = screen.getByRole('tablist', { name: /filter by transaction type/i })
+    expect(within(tablist).getAllByRole('tab')).toHaveLength(4)
+
+    expect(screen.getByText('Nasi lemak + iced tea at Mamak')).toBeInTheDocument()
+    expect(screen.getByText('Weekly allowance')).toBeInTheDocument()
+    expect(screen.getByText('Top up eWallet')).toBeInTheDocument()
+
+    // Summary strip counts all 7 mock transactions
+    expect(screen.getByText(/7 transactions/i)).toBeInTheDocument()
+  })
+
+  it('filters by transaction type', async () => {
+    const user = userEvent.setup()
+    render(withProviders(<Expenses />))
+
+    await user.click(screen.getByRole('tab', { name: 'Income' }))
+
+    expect(screen.getByText(/1 transaction/i)).toBeInTheDocument()
+    expect(screen.getByText('Weekly allowance')).toBeInTheDocument()
+    expect(screen.queryByText('Nasi lemak + iced tea at Mamak')).not.toBeInTheDocument()
+  })
+
+  it('searches by description and location', async () => {
+    const user = userEvent.setup()
+    render(withProviders(<Expenses />))
+
+    await user.type(screen.getByLabelText('Search transactions'), 'mamak')
+    expect(screen.getByText('Nasi lemak + iced tea at Mamak')).toBeInTheDocument()
+    expect(screen.queryByText('Weekly allowance')).not.toBeInTheDocument()
+
+    await user.clear(screen.getByLabelText('Search transactions'))
+    await user.type(screen.getByLabelText('Search transactions'), 'mid valley')
+    expect(screen.getByText('Movie ticket')).toBeInTheDocument()
+    expect(screen.queryByText('Weekly allowance')).not.toBeInTheDocument()
+  })
+
+  it('shows the empty state when nothing matches', async () => {
+    const user = userEvent.setup()
+    render(withProviders(<Expenses />))
+
+    await user.type(screen.getByLabelText('Search transactions'), 'zzz-no-match')
+    expect(screen.getByText('No transactions found')).toBeInTheDocument()
+  })
+
+  it('groups transactions under date headers with Today first', () => {
+    render(withProviders(<Expenses />))
+
+    // The normalised mock data puts two transactions on today.
+    expect(screen.getByRole('region', { name: 'Today' })).toBeInTheDocument()
+    const today = screen.getByRole('region', { name: 'Today' })
+    expect(within(today).getByText('Nasi lemak + iced tea at Mamak')).toBeInTheDocument()
+  })
+})
+
+describe('AddTransactionModal', () => {
+  it('shows category and single account picker for expense type', () => {
+    render(<AddTransactionModal open onClose={vi.fn()} />)
+
+    expect(screen.getByRole('dialog', { name: 'Add Transaction' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Amount (RM)')).toBeInTheDocument()
+    expect(screen.getByLabelText('Category')).toBeInTheDocument()
+    expect(screen.getByLabelText('Account')).toBeInTheDocument()
+    expect(screen.queryByLabelText('From')).not.toBeInTheDocument()
+  })
+
+  it('switches to from/to pickers for transfer type', async () => {
+    const user = userEvent.setup()
+    render(<AddTransactionModal open onClose={vi.fn()} />)
+
+    await user.click(screen.getByRole('button', { name: 'Transfer' }))
+
+    expect(screen.getByLabelText('From')).toBeInTheDocument()
+    expect(screen.getByLabelText('To')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Category')).not.toBeInTheDocument()
+  })
+
+  it('validates amount and shows an error', async () => {
+    const user = userEvent.setup()
+    render(<AddTransactionModal open onClose={vi.fn()} />)
+
+    await user.click(screen.getByRole('button', { name: 'Save Transaction' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(/valid amount/i)
+  })
+
+  it('rejects a transfer to the same account', async () => {
+    const user = userEvent.setup()
+    render(<AddTransactionModal open onClose={vi.fn()} />)
+
+    await user.click(screen.getByRole('button', { name: 'Transfer' }))
+    await user.type(screen.getByLabelText('Amount (RM)'), '50')
+    await user.selectOptions(screen.getByLabelText('From'), accounts(0))
+    await user.selectOptions(screen.getByLabelText('To'), accounts(0))
+
+    await user.click(screen.getByRole('button', { name: 'Save Transaction' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(/different account/i)
+  })
+
+  it('accepts a valid expense submission and closes', async () => {
+    const user = userEvent.setup()
+    const onClose = vi.fn()
+    render(<AddTransactionModal open onClose={onClose} />)
+
+    await user.type(screen.getByLabelText('Amount (RM)'), '12.50')
+    await user.selectOptions(
+      screen.getByLabelText('Category'),
+      screen.getByRole('option', { name: 'Food & Drinks' }).value
+    )
+    const accountSelect = screen.getByLabelText('Account')
+    const firstOption = within(accountSelect).getAllByRole('option')[1]
+    await user.selectOptions(accountSelect, firstOption.value)
+    await user.type(screen.getByLabelText('Description'), 'Test lunch')
+
+    await user.click(screen.getByRole('button', { name: 'Save Transaction' }))
+    expect(onClose).toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+})
+
+function accounts(index) {
+  // Helper returning the value of the nth mock account option.
+  const options = ['11111111-0000-4000-8000-000000000001', '11111111-0000-4000-8000-000000000002', '11111111-0000-4000-8000-000000000003']
+  return options[index]
+}
