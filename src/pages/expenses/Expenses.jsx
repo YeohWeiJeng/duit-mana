@@ -1,3 +1,13 @@
+import MainLayout from '../../components/layout/MainLayout'
+import PlaceholderPage from '../../components/common/PlaceholderPage'
+
 export default function Expenses() {
-  return <h1 className="p-8 text-2xl font-bold">Expenses</h1>
+  return (
+    <MainLayout title="Expenses">
+      <PlaceholderPage
+        title="Expenses"
+        note="Transaction list, filters and the add-transaction form — coming in Phase 3."
+      />
+    </MainLayout>
+  )
 }

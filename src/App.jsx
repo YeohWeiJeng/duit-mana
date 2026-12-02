@@ -5,7 +5,11 @@ import Register from './pages/auth/Register'
 import Dashboard from './pages/dashboard/Dashboard'
 import Expenses from './pages/expenses/Expenses'
 import Community from './pages/community/Community'
+import Friends from './pages/community/Friends'
+import Groups from './pages/groups/Groups'
+import GroupDetails from './pages/groups/GroupDetails'
 import Analytics from './pages/analytics/Analytics'
+import Profile from './pages/profile/Profile'
 
 // Blocks private pages until the user logs in
 function ProtectedRoute({ children }) {
@@ -13,7 +17,7 @@ function ProtectedRoute({ children }) {
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-950 text-slate-400">
+      <div className="flex min-h-screen items-center justify-center bg-[#F0F7FB] text-ink/50">
         Loading...
       </div>
     )
@@ -32,7 +36,7 @@ function PublicOnlyRoute({ children }) {
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-950 text-slate-400">
+      <div className="flex min-h-screen items-center justify-center bg-[#F0F7FB] text-ink/50">
         Loading...
       </div>
     )
@@ -56,7 +60,12 @@ function App() {
           <Route path="/" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
           <Route path="/expenses" element={<ProtectedRoute><Expenses /></ProtectedRoute>} />
           <Route path="/community" element={<ProtectedRoute><Community /></ProtectedRoute>} />
+          <Route path="/friends" element={<ProtectedRoute><Friends /></ProtectedRoute>} />
+          <Route path="/groups" element={<ProtectedRoute><Groups /></ProtectedRoute>} />
+          <Route path="/groups/:id" element={<ProtectedRoute><GroupDetails /></ProtectedRoute>} />
           <Route path="/analytics" element={<ProtectedRoute><Analytics /></ProtectedRoute>} />
+          <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>
     </AuthProvider>
