@@ -6,21 +6,31 @@
  * and inserts.
  */
 import { useEffect, useState } from 'react'
-import { Heart, Lock, MessageCircle, Send, Share2 } from 'lucide-react'
+import { Check, Heart, Lock, MessageCircle, Search, Send, Share2 } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
 import Modal from '../../components/common/Modal'
 import Button from '../../components/common/Button'
 import { Avatar } from '../../components/common/Navbar'
 import { useFab } from '../../components/common/FabContext'
 import { mockPosts, mockProfile, mockTransactions } from '../../data/mock'
+import accounts from '../../data/mock/accounts.json'
+import categories from '../../data/mock/categories.json'
 import { formatCurrency } from '../../utils/formatCurrency'
 
 const ME = mockProfile[0]
 
-/** The user's recent expenses offered for attaching to a post (demo). */
+/** The user's recent expenses offered for attaching to a post (demo),
+    joined with category/account display names. */
 const MY_EXPENSES = mockTransactions
   .filter((t) => t.transaction_type === 'expense')
   .sort((a, b) => new Date(b.transaction_date) - new Date(a.transaction_date))
+  .map((t) => ({
+    ...t,
+    category_name: categories.find((c) => c.id === t.category_id)?.name ?? 'Uncategorised',
+    account_name: accounts.find((a) => a.id === t.account_id)?.name ?? '—',
+  }))
+
+const RECENT_LIMIT = 5
 
 function timeAgo(iso) {
   const seconds = Math.floor((Date.now() - new Date(iso).getTime()) / 1000)
@@ -144,6 +154,18 @@ function NewPostModal({ open, onClose, onPost }) {
   const [content, setContent] = useState('')
   const [attachedId, setAttachedId] = useState('')
   const [hideAmount, setHideAmount] = useState(false)
+  const [txQuery, setTxQuery] = useState('')
+
+  // Recent five by default; searching looks across ALL transactions so
+  // older ones stay reachable.
+  const attachOptions = txQuery.trim()
+    ? MY_EXPENSES.filter(
+        (t) =>
+          t.description.toLowerCase().includes(txQuery.trim().toLowerCase()) ||
+          t.category_name.toLowerCase().includes(txQuery.trim().toLowerCase()) ||
+          t.account_name.toLowerCase().includes(txQuery.trim().toLowerCase())
+      )
+    : MY_EXPENSES.slice(0, RECENT_LIMIT)
 
   const attached = MY_EXPENSES.find((t) => t.id === attachedId)
 
@@ -164,6 +186,7 @@ function NewPostModal({ open, onClose, onPost }) {
     setContent('')
     setAttachedId('')
     setHideAmount(false)
+    setTxQuery('')
     onClose()
   }
 
@@ -187,27 +210,86 @@ function NewPostModal({ open, onClose, onPost }) {
           />
         </div>
 
-        {/* Attach one of your recent expenses so friends see what you shared */}
+        {/* Attach one of your transactions so friends see what you shared:
+            recent five by default, searchable across all of them. Rendered
+            as tappable rows instead of a <select> — native dropdowns can
+            overflow the viewport inside a modal on small screens. */}
         <div>
-          <label htmlFor="post-transaction" className="mb-1 block text-sm font-medium text-ink/80">
+          <p id="post-transaction-label" className="mb-1 text-sm font-medium text-ink/80">
             Attach a transaction (optional)
-          </label>
-          <select
-            id="post-transaction"
-            value={attachedId}
-            onChange={(e) => {
-              setAttachedId(e.target.value)
-              setHideAmount(false)
-            }}
-            className={inputClass}
+          </p>
+          <div
+            role="group"
+            aria-labelledby="post-transaction-label"
+            className="space-y-2 rounded-2xl border border-primary-light bg-primary-light/10 p-3"
           >
-            <option value="">No transaction</option>
-            {MY_EXPENSES.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.description} · {formatCurrency(Number(t.amount))}
-              </option>
-            ))}
-          </select>
+            <div className="relative">
+              <Search
+                size={16}
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink/40"
+              />
+              <input
+                type="search"
+                value={txQuery}
+                onChange={(e) => setTxQuery(e.target.value)}
+                placeholder="Search all transactions..."
+                aria-label="Search transactions to attach"
+                className="w-full rounded-full border border-primary-light bg-white py-2 pl-9 pr-4 text-sm text-ink placeholder-ink/40 outline-none transition focus:border-primary"
+              />
+            </div>
+
+            <ul
+              aria-label="Transactions to attach"
+              className="max-h-44 space-y-1 overflow-y-auto"
+            >
+              {attachOptions.map((t) => {
+                const selected = t.id === attachedId
+                return (
+                  <li key={t.id}>
+                    <button
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => {
+                        setAttachedId(selected ? '' : t.id)
+                        setHideAmount(false)
+                      }}
+                      className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm transition ${
+                        selected
+                          ? 'bg-primary text-white'
+                          : 'bg-white text-ink hover:bg-primary-light/30'
+                      }`}
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium">{t.description}</span>
+                        <span
+                          className={`block truncate text-xs ${
+                            selected ? 'text-white/70' : 'text-ink/50'
+                          }`}
+                        >
+                          {t.category_name} · {t.account_name}
+                        </span>
+                      </span>
+                      <span className={`font-semibold ${selected ? '' : 'text-expense'}`}>
+                        {formatCurrency(Number(t.amount))}
+                      </span>
+                      {selected && <Check size={16} className="shrink-0" />}
+                    </button>
+                  </li>
+                )
+              })}
+              {attachOptions.length === 0 && (
+                <li className="px-3 py-4 text-center text-sm text-ink/50">
+                  No transactions match your search.
+                </li>
+              )}
+            </ul>
+
+            <p className="text-xs text-ink/50">
+              {txQuery.trim()
+                ? `${attachOptions.length} matching transaction${attachOptions.length === 1 ? '' : 's'}`
+                : `Showing ${attachOptions.length} most recent — search to find older ones`}
+            </p>
+          </div>
         </div>
 
         {attached && (

@@ -81,12 +81,13 @@ describe('Community feed', () => {
     await user.click(screen.getByRole('button', { name: /write a post/i }))
     const dialog = screen.getByRole('dialog', { name: 'New Post' })
     await user.type(within(dialog).getByLabelText("What's on your mind?"), 'My first post')
-    await user.selectOptions(
-      within(dialog).getByLabelText('Attach a transaction (optional)'),
-      within(dialog)
-        .getAllByRole('option')
-        .find((o) => o.textContent.includes('Nasi lemak')).value
-    )
+
+    // Recent-5 picker: default list is capped and shows a count hint
+    const list = within(dialog).getByLabelText('Transactions to attach')
+    expect(within(list).getAllByRole('button')).toHaveLength(5)
+    expect(within(dialog).getByText(/showing 5 most recent/i)).toBeInTheDocument()
+
+    await user.click(within(list).getByRole('button', { name: /Nasi lemak/ }))
     // Hide-amount toggle appears only once a transaction is attached
     expect(within(dialog).getByLabelText(/hide the amount/i)).toBeInTheDocument()
     await user.click(within(dialog).getByLabelText(/hide the amount/i))
@@ -96,6 +97,28 @@ describe('Community feed', () => {
     // Hidden amount → privacy note (Amirah's mock post has one too)
     expect(screen.getAllByText(/shared this transaction privately/i)).toHaveLength(2)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('searches all transactions to attach older ones', async () => {
+    const user = userEvent.setup()
+    render(withProviders(<Community />))
+
+    await user.click(screen.getByRole('button', { name: /write a post/i }))
+    const dialog = screen.getByRole('dialog', { name: 'New Post' })
+
+    await user.type(
+      within(dialog).getByLabelText('Search transactions to attach'),
+      'movie'
+    )
+    const list = within(dialog).getByLabelText('Transactions to attach')
+    expect(within(list).getByRole('button', { name: /Movie ticket/ })).toBeInTheDocument()
+    expect(within(dialog).getByText(/1 matching transaction/i)).toBeInTheDocument()
+
+    await user.click(within(list).getByRole('button', { name: /Movie ticket/ }))
+    expect(within(list).getByRole('button', { name: /Movie ticket/ })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
   })
 })
 
