@@ -584,7 +584,7 @@ export default function Profile() {
                 className="w-full rounded-full border border-primary-light/80 bg-white py-2 pl-9 pr-4 text-sm text-ink placeholder-ink/40 outline-none transition focus:border-primary"
               />
             </div>
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div
                 role="tablist"
                 aria-label="Filter my posts"
@@ -609,7 +609,7 @@ export default function Profile() {
                 options={SORTS}
                 value={sort}
                 onChange={setSort}
-                minWidth="9rem"
+                minWidth="0"
               />
             </div>
           </div>

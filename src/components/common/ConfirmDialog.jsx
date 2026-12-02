@@ -33,7 +33,16 @@ export default function ConfirmDialog({
       role="alertdialog"
       aria-modal="true"
       aria-label={title}
-      onClick={onClose}
+      // Close only when the press STARTS on the backdrop (see Modal.jsx)
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) e.currentTarget.dataset.press = '1'
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && e.currentTarget.dataset.press === '1') {
+          onClose?.()
+        }
+        delete e.currentTarget.dataset.press
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4 backdrop-blur-sm"
     >
       <div

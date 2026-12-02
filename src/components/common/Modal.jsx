@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { X } from 'lucide-react'
 
 /**
@@ -12,6 +12,11 @@ export default function Modal({
   children,
   maxWidth = 'max-w-lg',
 }) {
+  // Track where the press STARTED: a click that begins inside the card
+  // (e.g. highlighting text) and releases on the backdrop must NOT close
+  // the modal — only presses that start on the backdrop do.
+  const mouseDownOnBackdropRef = useRef(false)
+
   useEffect(() => {
     if (!open) return
     function handleEscape(e) {
@@ -28,7 +33,15 @@ export default function Modal({
       role="dialog"
       aria-modal="true"
       aria-label={typeof title === 'string' ? title : undefined}
-      onClick={onClose}
+      onMouseDown={(e) => {
+        mouseDownOnBackdropRef.current = e.target === e.currentTarget
+      }}
+      onClick={(e) => {
+        if (mouseDownOnBackdropRef.current && e.target === e.currentTarget) {
+          onClose?.()
+        }
+        mouseDownOnBackdropRef.current = false
+      }}
       className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 p-0 backdrop-blur-sm sm:items-center sm:p-4"
     >
       <div

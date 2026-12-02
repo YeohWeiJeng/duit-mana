@@ -73,7 +73,7 @@ export default function Dropdown({
         onClick={() => setOpen((v) => !v)}
         className="flex items-center justify-between gap-2 rounded-full border border-primary-light bg-white px-3 py-1.5 text-sm font-medium text-ink transition hover:border-primary"
       >
-        <span className="truncate">{selected?.label ?? 'Select…'}</span>
+        <span className="max-w-[9rem] truncate">{selected?.label ?? 'Select…'}</span>
         <ChevronDown
           size={14}
           className={`shrink-0 text-ink/50 transition-transform ${open ? 'rotate-180' : ''}`}
