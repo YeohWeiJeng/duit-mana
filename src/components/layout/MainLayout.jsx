@@ -15,7 +15,10 @@ export default function MainLayout({ title, children }) {
       <DesktopSidebar />
       <MobileTabBar />
 
-      <div className="flex min-h-screen flex-col pt-[3.75rem] md:pl-20 md:pt-0 lg:pl-60">
+      {/* Navbar is fixed at every breakpoint — offset the content below
+          it (mobile) or shift for the sidebar and remove top padding
+          (desktop, where the navbar spans only the content column). */}
+      <div className="flex min-h-screen flex-col pt-[3.75rem] md:pl-20 lg:pl-60">
         <Navbar title={title} />
         <main className="flex-1 px-4 pb-24 pt-6 sm:px-6 md:pb-8">
           {children ?? <Outlet />}
