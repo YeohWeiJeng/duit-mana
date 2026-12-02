@@ -303,7 +303,9 @@ describe('GroupDetails', () => {
     await user.click(screen.getByRole('button', { name: /record a repayment/i }))
     const dialog = screen.getByRole('dialog', { name: 'Record Repayment' })
 
-    const toSelect = within(dialog).getByLabelText('To')
+    // From is always the current user — only the receiver is chosen
+    expect(within(dialog).queryByLabelText('From')).not.toBeInTheDocument()
+    const toSelect = within(dialog).getByLabelText(/to \(who receives your payment\)/i)
     await user.selectOptions(
       toSelect,
       within(toSelect).getByRole('option', { name: 'Wei Jeng' }).value

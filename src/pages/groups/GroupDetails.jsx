@@ -29,8 +29,24 @@ import {
 } from '../../data/mock/groupStore'
 import { formatCurrency } from '../../utils/formatCurrency'
 
-const EXPENSES_PER_PAGE = 4
+const EXPENSES_PER_PAGE_DESKTOP = 4
+const EXPENSES_PER_PAGE_MOBILE = 3
 const REPAYMENTS_PER_PAGE = 7
+
+/** Tracks whether the viewport is mobile-width so tables can adapt their
+    page size. Listens to CSS-media parity instead of guessing widths. */
+function useIsMobileViewport() {
+  const [isMobile, setIsMobile] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches
+  )
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 767px)')
+    const onChange = (e) => setIsMobile(e.matches)
+    query.addEventListener('change', onChange)
+    return () => query.removeEventListener('change', onChange)
+  }, [])
+  return isMobile
+}
 
 function useGroup(groupId) {
   const [group, setGroup] = useState(() => getGroup(groupId))
@@ -332,7 +348,6 @@ function AddExpenseModal({ open, onClose, group }) {
 /* ---------------- Repayment modal ---------------- */
 
 function RepaymentModal({ open, onClose, group }) {
-  const [fromId, setFromId] = useState(MY_ID)
   const [toId, setToId] = useState('')
   const [amount, setAmount] = useState('')
   const [error, setError] = useState('')
@@ -342,10 +357,6 @@ function RepaymentModal({ open, onClose, group }) {
     e.preventDefault()
     setError('')
     const amountNumber = Number(amount)
-    if (fromId === toId) {
-      setError('Payer and receiver must be different members.')
-      return
-    }
     if (!toId) {
       setError('Please choose who receives the payment.')
       return
@@ -354,7 +365,8 @@ function RepaymentModal({ open, onClose, group }) {
       setError('Please enter a valid amount.')
       return
     }
-    addRepayment(group.id, { fromId, toId, amount: amountNumber })
+    // Repayments are always recorded from the current user.
+    addRepayment(group.id, { fromId: MY_ID, toId, amount: amountNumber })
     setToId('')
     setAmount('')
     setError('')
@@ -375,44 +387,26 @@ function RepaymentModal({ open, onClose, group }) {
             {error}
           </div>
         )}
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label htmlFor="rep-from" className="mb-1 block text-sm font-medium text-ink/80">
-              From
-            </label>
-            <select
-              id="rep-from"
-              value={fromId}
-              onChange={(e) => setFromId(e.target.value)}
-              className={inputClass}
-            >
-              {activeMembers.map((m) => (
+        {/* From is always the current user — only the receiver is chosen */}
+        <div>
+          <label htmlFor="rep-to" className="mb-1 block text-sm font-medium text-ink/80">
+            To (who receives your payment)
+          </label>
+          <select
+            id="rep-to"
+            value={toId}
+            onChange={(e) => setToId(e.target.value)}
+            className={inputClass}
+          >
+            <option value="">Choose member</option>
+            {activeMembers
+              .filter((m) => m.user_id !== MY_ID)
+              .map((m) => (
                 <option key={m.user_id} value={m.user_id}>
-                  {m.user_id === MY_ID ? 'You' : m.full_name}
+                  {m.full_name}
                 </option>
               ))}
-            </select>
-          </div>
-          <div>
-            <label htmlFor="rep-to" className="mb-1 block text-sm font-medium text-ink/80">
-              To
-            </label>
-            <select
-              id="rep-to"
-              value={toId}
-              onChange={(e) => setToId(e.target.value)}
-              className={inputClass}
-            >
-              <option value="">Choose member</option>
-              {activeMembers
-                .filter((m) => m.user_id !== fromId)
-                .map((m) => (
-                  <option key={m.user_id} value={m.user_id}>
-                    {m.user_id === MY_ID ? 'You' : m.full_name}
-                  </option>
-                ))}
-            </select>
-          </div>
+          </select>
         </div>
         <div>
           <label htmlFor="rep-amount" className="mb-1 block text-sm font-medium text-ink/80">
@@ -530,11 +524,17 @@ export default function GroupDetails() {
     [group]
   )
 
+  // Mobile shows 3 expenses per page, desktop 4.
+  const isMobile = useIsMobileViewport()
+  const expensesPerPage = isMobile
+    ? EXPENSES_PER_PAGE_MOBILE
+    : EXPENSES_PER_PAGE_DESKTOP
+
   // Clamp pages during render (derived state, no effect needed) so the
   // user never sits past the last page after deletions shrink the list.
   const expensePageShown = Math.min(
     expensePage,
-    Math.max(1, Math.ceil(sortedExpenses.length / EXPENSES_PER_PAGE))
+    Math.max(1, Math.ceil(sortedExpenses.length / expensesPerPage))
   )
   const repaymentPageShown = Math.min(
     repaymentPage,
@@ -694,40 +694,43 @@ export default function GroupDetails() {
             <h2 id="settle-heading" className={headingClass}>
               Who Owes Whom
             </h2>
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-primary-light/50 text-left text-xs font-semibold text-ink/50">
-                  <th scope="col" className="px-4 py-2 font-semibold">From</th>
-                  <th scope="col" className="px-4 py-2 font-semibold">To</th>
-                  <th scope="col" className="px-4 py-2 text-right font-semibold">Amount</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-primary-light/40">
-                {settlements.map((s, index) => (
-                  <tr key={index}>
-                    <td className="px-4 py-3">
-                      <span className="flex items-center gap-2">
-                        <Avatar name={s.from.full_name} colorIndex={s.from.full_name.length % 4} />
-                        <span className="truncate font-medium text-ink">
-                          {s.from.user_id === MY_ID ? 'You' : s.from.full_name}
-                        </span>
-                      </span>
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className="flex items-center gap-2">
-                        <Avatar name={s.to.full_name} colorIndex={s.to.full_name.length % 4} />
-                        <span className="truncate font-medium text-ink">
-                          {s.to.user_id === MY_ID ? 'You' : s.to.full_name}
-                        </span>
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-right font-semibold text-expense">
-                      {formatCurrency(s.amount)}
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[20rem] text-sm">
+                <thead>
+                  <tr className="border-b border-primary-light/50 text-center text-xs font-semibold text-ink/50">
+                    <th scope="col" className="px-3 py-2 font-semibold">From</th>
+                    <th scope="col" className="px-3 py-2 font-semibold">To</th>
+                    <th scope="col" className="px-3 py-2 text-right font-semibold">Amount</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-primary-light/40">
+                  {settlements.map((s, index) => (
+                    <tr key={index}>
+                      <td className="px-3 py-3 text-center">
+                        {/* Avatar above the name saves width on mobile */}
+                        <span className="flex flex-col items-center gap-1">
+                          <Avatar name={s.from.full_name} colorIndex={s.from.full_name.length % 4} />
+                          <span className="max-w-[6rem] truncate font-medium text-ink">
+                            {s.from.user_id === MY_ID ? 'You' : s.from.full_name}
+                          </span>
+                        </span>
+                      </td>
+                      <td className="px-3 py-3 text-center">
+                        <span className="flex flex-col items-center gap-1">
+                          <Avatar name={s.to.full_name} colorIndex={s.to.full_name.length % 4} />
+                          <span className="max-w-[6rem] truncate font-medium text-ink">
+                            {s.to.user_id === MY_ID ? 'You' : s.to.full_name}
+                          </span>
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3 text-right font-semibold text-expense">
+                        {formatCurrency(s.amount)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
             <div className="border-t border-primary-light/50 px-4 py-3">
               <Button variant="secondary" className="w-full" onClick={() => setRepayModalOpen(true)}>
                 Record a Repayment
@@ -765,7 +768,7 @@ export default function GroupDetails() {
             <>
             <ul className="divide-y divide-primary-light/40">
               {sortedExpenses
-                .slice((expensePageShown - 1) * EXPENSES_PER_PAGE, expensePageShown * EXPENSES_PER_PAGE)
+                .slice((expensePageShown - 1) * expensesPerPage, expensePageShown * expensesPerPage)
                 .map((expense) => {
                   const myShare = expense.splits.find((s) => s.user_id === MY_ID)
                   return (
@@ -801,7 +804,7 @@ export default function GroupDetails() {
                           </button>
                         )}
                       </div>
-                      <p className="mt-1.5 truncate text-xs text-ink/40">
+                      <p className="mt-1.5 text-xs leading-relaxed text-ink/40">
                         Split:{' '}
                         {expense.splits
                           .map((s) => `${s.user_id === MY_ID ? 'you' : s.full_name} ${formatCurrency(Number(s.amount))}`)
@@ -813,7 +816,7 @@ export default function GroupDetails() {
             </ul>
             <Pagination
               page={expensePageShown}
-              totalPages={Math.ceil(sortedExpenses.length / EXPENSES_PER_PAGE)}
+              totalPages={Math.ceil(sortedExpenses.length / expensesPerPage)}
               onPageChange={setExpensePage}
               label="Expenses pages"
             />
@@ -827,41 +830,51 @@ export default function GroupDetails() {
             <h2 id="repayments-heading" className={headingClass}>
               Repayments ({group.repayments.length})
             </h2>
-            <ul className="divide-y divide-primary-light/40">
-              {sortedRepayments
-                .slice((repaymentPageShown - 1) * REPAYMENTS_PER_PAGE, repaymentPageShown * REPAYMENTS_PER_PAGE)
-                .map((r) => (
-                  <li key={r.id} className="flex items-center gap-2 px-4 py-3 text-sm">
-                    <Check size={16} className="shrink-0 text-income" />
-                    <span className="min-w-0 flex-1 text-ink">
-                      {r.from_id === MY_ID ? 'You' : r.from_name} paid{' '}
-                      {r.to_id === MY_ID ? 'you' : r.to_name}
-                    </span>
-                    {/* Desktop: date + time; mobile: date only */}
-                    <span
-                      className="hidden shrink-0 text-xs text-ink/50 sm:inline"
-                      aria-hidden="true"
+            {/* Horizontal scroll mitigation: on very narrow screens the
+                fixed-width columns keep their alignment instead of
+                squashing; the row simply scrolls. */}
+            <div className="overflow-x-auto">
+              <ul className="divide-y divide-primary-light/40">
+                {sortedRepayments
+                  .slice((repaymentPageShown - 1) * REPAYMENTS_PER_PAGE, repaymentPageShown * REPAYMENTS_PER_PAGE)
+                  .map((r) => (
+                    <li
+                      key={r.id}
+                      className="flex min-w-[19rem] items-center gap-2 px-4 py-3 text-sm"
                     >
-                      {new Date(r.date).toLocaleString('en-MY', {
-                        day: 'numeric',
-                        month: 'short',
-                        year: 'numeric',
-                        hour: 'numeric',
-                        minute: '2-digit',
-                      })}
-                    </span>
-                    <span className="shrink-0 text-xs text-ink/50 sm:hidden">
-                      {new Date(r.date).toLocaleDateString('en-MY', {
-                        day: 'numeric',
-                        month: 'short',
-                      })}
-                    </span>
-                    <span className="shrink-0 font-semibold text-income">
-                      {formatCurrency(Number(r.amount))}
-                    </span>
-                  </li>
-                ))}
-            </ul>
+                      <Check size={16} className="shrink-0 text-income" />
+                      <span className="min-w-0 flex-1 text-ink">
+                        {r.from_id === MY_ID ? 'You' : r.from_name} paid{' '}
+                        {r.to_id === MY_ID ? 'you' : r.to_name}
+                      </span>
+                      {/* Desktop: date + time; mobile: date only */}
+                      <span
+                        className="hidden shrink-0 text-xs text-ink/50 sm:inline"
+                        aria-hidden="true"
+                      >
+                        {new Date(r.date).toLocaleString('en-MY', {
+                          day: 'numeric',
+                          month: 'short',
+                          year: 'numeric',
+                          hour: 'numeric',
+                          minute: '2-digit',
+                        })}
+                      </span>
+                      <span className="shrink-0 text-xs text-ink/50 sm:hidden">
+                        {new Date(r.date).toLocaleDateString('en-MY', {
+                          day: 'numeric',
+                          month: 'short',
+                        })}
+                      </span>
+                      {/* Fixed width so amounts of different lengths never
+                          shift the date column's vertical alignment */}
+                      <span className="w-20 shrink-0 text-right font-semibold text-income">
+                        {formatCurrency(Number(r.amount))}
+                      </span>
+                    </li>
+                  ))}
+              </ul>
+            </div>
             <Pagination
               page={repaymentPageShown}
               totalPages={Math.ceil(sortedRepayments.length / REPAYMENTS_PER_PAGE)}
