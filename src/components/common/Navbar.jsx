@@ -1,6 +1,9 @@
-import { Bell, Search } from 'lucide-react'
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { Bell, Menu } from 'lucide-react'
 import profile from '../../data/mock/profile.json'
 import notifications from '../../data/mock/notifications.json'
+import { MobileDrawer } from './Sidebar'
 
 const AVATAR_COLORS = ['bg-primary-light', 'bg-accent/30', 'bg-teal', 'bg-periwinkle']
 
@@ -25,47 +28,52 @@ export function Avatar({ name, size = 'md', colorIndex }) {
 }
 
 /**
- * Top bar: search on desktop, notifications, and the user chip. Data is
- * mock for now — Phase 2+ replaces it with live data.
+ * Top bar: title (and hamburger on mobile) on the left, notifications and
+ * the user chip pinned to the right. The avatar links to the profile.
  */
 export default function Navbar({ title }) {
   const me = profile[0]
   const unreadCount = notifications.filter((n) => !n.is_read).length
+  const [drawerOpen, setDrawerOpen] = useState(false)
 
   return (
-    <header className="sticky top-0 z-30 flex items-center gap-3 border-b border-primary-light/60 bg-white/80 px-4 py-3 backdrop-blur sm:px-6 lg:gap-6">
-      <h1 className="text-lg font-bold text-ink">{title}</h1>
-
-      <div className="relative ml-auto hidden max-w-xs flex-1 md:block">
-        <Search
-          size={16}
-          className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink/40"
-        />
-        <input
-          type="search"
-          placeholder="Search"
-          aria-label="Search"
-          className="w-full rounded-full border border-primary-light/80 bg-primary-light/20 py-2 pl-9 pr-4 text-sm text-ink placeholder-ink/40 outline-none transition focus:border-primary focus:bg-white"
-        />
-      </div>
-
+    <header className="sticky top-0 z-30 flex items-center gap-3 border-b border-primary-light/60 bg-white/80 px-4 py-3 backdrop-blur sm:px-6">
       <button
         type="button"
-        aria-label={`Notifications (${unreadCount} unread)`}
-        className="relative flex h-10 w-10 items-center justify-center rounded-full text-ink/60 transition hover:bg-periwinkle/50 hover:text-ink"
+        aria-label="Open menu"
+        onClick={() => setDrawerOpen(true)}
+        className="flex h-10 w-10 items-center justify-center rounded-full text-ink/70 transition hover:bg-periwinkle/50 hover:text-ink md:hidden"
       >
-        <Bell size={20} />
-        {unreadCount > 0 && (
-          <span className="absolute right-1.5 top-1.5 flex h-2.5 w-2.5 rounded-full bg-accent" />
-        )}
+        <Menu size={22} />
       </button>
 
-      <div className="flex items-center gap-2">
-        <Avatar name={me.full_name} />
-        <span className="hidden text-sm font-medium text-ink lg:inline">
-          {me.full_name}
-        </span>
+      <h1 className="text-lg font-bold text-ink">{title}</h1>
+
+      <div className="ml-auto flex items-center gap-2 sm:gap-3">
+        <button
+          type="button"
+          aria-label={`Notifications (${unreadCount} unread)`}
+          className="relative flex h-10 w-10 items-center justify-center rounded-full text-ink/60 transition hover:bg-periwinkle/50 hover:text-ink"
+        >
+          <Bell size={20} />
+          {unreadCount > 0 && (
+            <span className="absolute right-1.5 top-1.5 flex h-2.5 w-2.5 rounded-full bg-accent" />
+          )}
+        </button>
+
+        <Link
+          to="/profile"
+          aria-label="Your profile"
+          className="flex items-center gap-2 rounded-full p-1 pr-2 transition hover:bg-periwinkle/50"
+        >
+          <Avatar name={me.full_name} />
+          <span className="hidden text-sm font-medium text-ink lg:inline">
+            {me.full_name}
+          </span>
+        </Link>
       </div>
+
+      <MobileDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />
     </header>
   )
 }

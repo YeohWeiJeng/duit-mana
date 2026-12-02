@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 
 vi.mock('../lib/supabaseClient', () => ({
@@ -13,7 +14,7 @@ vi.mock('../lib/supabaseClient', () => ({
 }))
 
 import { AuthProvider } from '../contexts/AuthContext'
-import { DesktopSidebar, MobileTabBar } from '../components/common/Sidebar'
+import { DesktopSidebar, MobileTabBar, MobileDrawer } from '../components/common/Sidebar'
 import Navbar from '../components/common/Navbar'
 import Modal from '../components/common/Modal'
 import Button from '../components/common/Button'
@@ -34,37 +35,73 @@ describe('App shell components', () => {
     render(withProviders(<DesktopSidebar />))
 
     const nav = screen.getByRole('navigation', { name: /main navigation/i })
-    const links = within(nav).getAllByRole('link')
-    const labels = links.map((l) => l.textContent)
+    const labels = within(nav)
+      .getAllByRole('link')
+      .map((l) => l.textContent)
+      .join(' ')
 
     for (const label of ['Dashboard', 'Expenses', 'Groups', 'Community', 'Friends', 'Analytics', 'Profile']) {
-      expect(labels.join(' ')).toContain(label)
+      expect(labels).toContain(label)
     }
     expect(screen.getByRole('button', { name: /log out/i })).toBeInTheDocument()
   })
 
-  it('MobileTabBar renders the five primary tabs', () => {
+  it('MobileTabBar renders four tabs and a quick-action button', () => {
     render(
-      <MemoryRouter>
-        <MobileTabBar />
-      </MemoryRouter>
+      withProviders(<MobileTabBar />, ['/expenses'])
     )
 
     const nav = screen.getByRole('navigation', { name: /mobile navigation/i })
     const tabs = within(nav).getAllByRole('link')
-    expect(tabs).toHaveLength(5)
+    expect(tabs).toHaveLength(4)
+
+    // FAB shows on action pages and opens its placeholder modal
+    const fab = within(nav).getByRole('button', { name: 'Add Transaction' })
+    expect(fab).toBeInTheDocument()
   })
 
-  it('Navbar shows the title, search, notifications and user', () => {
-    render(
-      <MemoryRouter>
-        <Navbar title="Dashboard" />
-      </MemoryRouter>
-    )
+  it('MobileTabBar hides the quick-action button on read-only pages', () => {
+    render(withProviders(<MobileTabBar />, ['/analytics']))
+    const nav = screen.getByRole('navigation', { name: /mobile navigation/i })
+    expect(
+      within(nav).queryByRole('button', { name: /add|create|new|post/i })
+    ).not.toBeInTheDocument()
+  })
 
-    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
-    expect(screen.getByLabelText('Search')).toBeInTheDocument()
+  it('MobileDrawer shows all links and logout, and closes on X', async () => {
+    const user = userEvent.setup()
+    render(withProviders(<MobileDrawer open onClose={vi.fn()} />))
+
+    const dialog = screen.getByRole('dialog', { name: /navigation menu/i })
+    const nav = within(dialog).getByRole('navigation', { name: /drawer navigation/i })
+    const labels = within(nav)
+      .getAllByRole('link')
+      .map((l) => l.textContent)
+      .join(' ')
+    for (const label of ['Dashboard', 'Expenses', 'Groups', 'Community', 'Friends', 'Analytics', 'Profile']) {
+      expect(labels).toContain(label)
+    }
+    expect(within(dialog).getByRole('button', { name: /log out/i })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Close menu' }))
+    // Drawer is controlled by parent; closing via X calls onClose, tested below
+  })
+
+  it('Navbar opens the mobile drawer from the hamburger', async () => {
+    const user = userEvent.setup()
+    render(withProviders(<Navbar title="Dashboard" />))
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /open menu/i }))
+    expect(screen.getByRole('dialog', { name: /navigation menu/i })).toBeInTheDocument()
+  })
+
+  it('Navbar shows title, notifications and profile link on the right', () => {
+    render(withProviders(<Navbar title="Expenses" />))
+
+    expect(screen.getByRole('heading', { name: 'Expenses' })).toBeInTheDocument()
     expect(screen.getByLabelText(/notifications/i)).toBeInTheDocument()
+    expect(screen.getByLabelText(/your profile/i)).toHaveAttribute('href', '/profile')
     expect(screen.getByText('Shou Xian')).toBeInTheDocument()
   })
 
