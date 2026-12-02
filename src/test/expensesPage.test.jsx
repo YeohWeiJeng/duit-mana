@@ -14,13 +14,17 @@ vi.mock('../lib/supabaseClient', () => ({
 }))
 
 import { AuthProvider } from '../contexts/AuthContext'
+import { FabProvider } from '../components/common/FabContext'
 import Expenses from '../pages/expenses/Expenses'
 import AddTransactionModal from '../components/common/AddTransactionModal'
+import { MobileTabBar } from '../components/common/Sidebar'
 
 function withProviders(ui, initialEntries = ['/expenses']) {
   return (
     <MemoryRouter initialEntries={initialEntries}>
-      <AuthProvider>{ui}</AuthProvider>
+      <AuthProvider>
+        <FabProvider>{ui}</FabProvider>
+      </AuthProvider>
     </MemoryRouter>
   )
 }
@@ -81,6 +85,28 @@ describe('Expenses list page', () => {
     expect(screen.getByRole('region', { name: 'Today' })).toBeInTheDocument()
     const today = screen.getByRole('region', { name: 'Today' })
     expect(within(today).getByText('Nasi lemak + iced tea at Mamak')).toBeInTheDocument()
+  })
+
+  it('mobile FAB opens the real Add Transaction modal (not the placeholder)', async () => {
+    const user = userEvent.setup()
+    render(
+      withProviders(
+        <>
+          <Expenses />
+          <MobileTabBar />
+        </>
+      )
+    )
+
+    // Page registered its modal through FabContext; the FAB is the last
+    // "Add Transaction" button in the DOM (after the desktop toolbar one).
+    const fab = screen.getAllByRole('button', { name: 'Add Transaction' }).at(-1)
+    await user.click(fab)
+    const dialog = await screen.findByRole('dialog', { name: 'Add Transaction' })
+    expect(within(dialog).getByLabelText('Amount (RM)')).toBeInTheDocument()
+    expect(
+      within(dialog).queryByText(/gets its real form in the module phases/i)
+    ).not.toBeInTheDocument()
   })
 })
 

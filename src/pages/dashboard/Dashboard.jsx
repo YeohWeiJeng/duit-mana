@@ -1,7 +1,10 @@
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight, Plus, ScanLine, TrendingDown, TrendingUp, Users, Wallet } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
+import AddTransactionModal from '../../components/common/AddTransactionModal'
 import Button from '../../components/common/Button'
+import { useFab } from '../../components/common/FabContext'
 import { Avatar } from '../../components/common/Navbar'
 import profile from '../../data/mock/profile.json'
 import accounts from '../../data/mock/accounts.json'
@@ -109,6 +112,19 @@ function RecentTransaction({ tx }) {
 }
 
 export default function Dashboard() {
+  const [modalOpen, setModalOpen] = useState(false)
+  const fab = useFab()
+
+  // Register the Add Transaction modal as this page's mobile FAB action.
+  useEffect(() => {
+    fab?.setAction({
+      label: 'Add Transaction',
+      content: <AddTransactionModal onClose={() => setModalOpen(false)} />,
+    })
+    return () => fab?.setAction(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   const spentToday = spentSince(startOfToday())
   const spentWeek = spentSince(startOfWeek())
   const spentMonth = spentSince(startOfMonth())
@@ -285,7 +301,7 @@ export default function Dashboard() {
               Quick Actions
             </h2>
             <div className="mt-4 flex flex-col gap-2">
-              <Button size="lg" className="w-full">
+              <Button size="lg" className="w-full" onClick={() => setModalOpen(true)}>
                 <Plus size={18} />
                 Add Transaction
               </Button>
@@ -301,6 +317,8 @@ export default function Dashboard() {
           </div>
         </div>
       </div>
+
+      <AddTransactionModal open={modalOpen} onClose={() => setModalOpen(false)} />
     </MainLayout>
   )
 }
