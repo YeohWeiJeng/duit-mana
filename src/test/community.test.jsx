@@ -41,7 +41,7 @@ describe('Community feed', () => {
   it('hides the amount on privacy-flagged posts but shows others', () => {
     render(withProviders(<Community />))
 
-    // Jason's post shows its amount; Wei Jeng's is private
+    // Jason's post shows its amount; Amirah's hides it despite having one
     expect(screen.getByText(/RM 28\.00/)).toBeInTheDocument()
     expect(screen.getByText(/shared this transaction privately/i)).toBeInTheDocument()
   })
@@ -74,16 +74,27 @@ describe('Community feed', () => {
     expect(within(jasonPost).getByText('Shou Xian')).toBeInTheDocument()
   })
 
-  it('creates a new post via the composer', async () => {
+  it('creates a new post with an attached transaction via the composer', async () => {
     const user = userEvent.setup()
     render(withProviders(<Community />))
 
     await user.click(screen.getByRole('button', { name: /write a post/i }))
     const dialog = screen.getByRole('dialog', { name: 'New Post' })
     await user.type(within(dialog).getByLabelText("What's on your mind?"), 'My first post')
+    await user.selectOptions(
+      within(dialog).getByLabelText('Attach a transaction (optional)'),
+      within(dialog)
+        .getAllByRole('option')
+        .find((o) => o.textContent.includes('Nasi lemak')).value
+    )
+    // Hide-amount toggle appears only once a transaction is attached
+    expect(within(dialog).getByLabelText(/hide the amount/i)).toBeInTheDocument()
+    await user.click(within(dialog).getByLabelText(/hide the amount/i))
     await user.click(within(dialog).getByRole('button', { name: 'Post' }))
 
     expect(screen.getByText('My first post')).toBeInTheDocument()
+    // Hidden amount → privacy note (Amirah's mock post has one too)
+    expect(screen.getAllByText(/shared this transaction privately/i)).toHaveLength(2)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })
@@ -119,13 +130,18 @@ describe('Friends page', () => {
     expect(screen.getByText(/my friends \(3\)/i)).toBeInTheDocument()
   })
 
-  it('removes a friend', async () => {
+  it('removes a friend only after confirming', async () => {
     const user = userEvent.setup()
     render(withProviders(<Friends />))
 
-    // First remove button in the My Friends list
+    // First Remove click opens the confirmation dialog, nothing deleted yet
     await user.click(screen.getAllByRole('button', { name: /remove/i })[0])
+    const dialog = screen.getByRole('alertdialog')
+    expect(within(dialog).getByText(/will be removed from your friends list/i)).toBeInTheDocument()
+    expect(screen.getByText(/my friends \(3\)/i)).toBeInTheDocument()
 
+    await user.click(within(dialog).getByRole('button', { name: 'Remove Friend' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     expect(screen.getByText(/my friends \(2\)/i)).toBeInTheDocument()
   })
 

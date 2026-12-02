@@ -12,10 +12,15 @@ import Modal from '../../components/common/Modal'
 import Button from '../../components/common/Button'
 import { Avatar } from '../../components/common/Navbar'
 import { useFab } from '../../components/common/FabContext'
-import { mockPosts, mockProfile } from '../../data/mock'
+import { mockPosts, mockProfile, mockTransactions } from '../../data/mock'
 import { formatCurrency } from '../../utils/formatCurrency'
 
 const ME = mockProfile[0]
+
+/** The user's recent expenses offered for attaching to a post (demo). */
+const MY_EXPENSES = mockTransactions
+  .filter((t) => t.transaction_type === 'expense')
+  .sort((a, b) => new Date(b.transaction_date) - new Date(a.transaction_date))
 
 function timeAgo(iso) {
   const seconds = Math.floor((Date.now() - new Date(iso).getTime()) / 1000)
@@ -137,8 +142,10 @@ function PostCard({ post }) {
 /** Composer modal shared by the desktop button and the mobile FAB. */
 function NewPostModal({ open, onClose, onPost }) {
   const [content, setContent] = useState('')
-  const [hasTransaction, setHasTransaction] = useState(false)
+  const [attachedId, setAttachedId] = useState('')
   const [hideAmount, setHideAmount] = useState(false)
+
+  const attached = MY_EXPENSES.find((t) => t.id === attachedId)
 
   function submit(e) {
     e.preventDefault()
@@ -146,16 +153,16 @@ function NewPostModal({ open, onClose, onPost }) {
     onPost({
       author_name: ME.full_name,
       content: content.trim(),
-      transaction_id: hasTransaction ? 'demo-tx' : null,
-      hide_amount: hasTransaction && hideAmount,
-      amount: hasTransaction ? '45.90' : undefined,
+      transaction_id: attached?.id ?? null,
+      hide_amount: !!attached && hideAmount,
+      amount: attached ? attached.amount : undefined,
       like_count: 0,
       comment_count: 0,
       comments: [],
       created_at: new Date().toISOString(),
     })
     setContent('')
-    setHasTransaction(false)
+    setAttachedId('')
     setHideAmount(false)
     onClose()
   }
@@ -180,17 +187,30 @@ function NewPostModal({ open, onClose, onPost }) {
           />
         </div>
 
-        <label className="flex items-center gap-2 text-sm text-ink/80">
-          <input
-            type="checkbox"
-            checked={hasTransaction}
-            onChange={(e) => setHasTransaction(e.target.checked)}
-            className="h-4 w-4 accent-primary"
-          />
-          Attach a transaction (demo: RM 45.90 dinner)
-        </label>
+        {/* Attach one of your recent expenses so friends see what you shared */}
+        <div>
+          <label htmlFor="post-transaction" className="mb-1 block text-sm font-medium text-ink/80">
+            Attach a transaction (optional)
+          </label>
+          <select
+            id="post-transaction"
+            value={attachedId}
+            onChange={(e) => {
+              setAttachedId(e.target.value)
+              setHideAmount(false)
+            }}
+            className={inputClass}
+          >
+            <option value="">No transaction</option>
+            {MY_EXPENSES.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.description} · {formatCurrency(Number(t.amount))}
+              </option>
+            ))}
+          </select>
+        </div>
 
-        {hasTransaction && (
+        {attached && (
           <label className="flex items-center gap-2 rounded-xl bg-primary-light/20 px-3 py-2 text-sm text-ink/80">
             <input
               type="checkbox"

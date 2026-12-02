@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react'
 import { Check, Search, UserMinus, UserPlus, X } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
 import Modal from '../../components/common/Modal'
+import ConfirmDialog from '../../components/common/ConfirmDialog'
 import Button from '../../components/common/Button'
 import { Avatar } from '../../components/common/Navbar'
 import { useFab } from '../../components/common/FabContext'
@@ -111,6 +112,8 @@ export default function Friends() {
   const [friends, setFriends] = useState(friendsData)
   const [sentTo, setSentTo] = useState(() => new Set())
   const [modalOpen, setModalOpen] = useState(false)
+  // Friend pending removal — holds the id while the confirm dialog is open.
+  const [removing, setRemoving] = useState(null)
   const fab = useFab()
 
   // Register the Add Friend modal as this page's mobile FAB action.
@@ -145,7 +148,10 @@ export default function Friends() {
 
   function removeFriend(friendId) {
     setFriends((current) => current.filter((f) => f.friend_id !== friendId))
+    setRemoving(null)
   }
+
+  const removingFriend = friends.find((f) => f.friend_id === removing)
 
   function requestFriend(user) {
     setSentTo((prev) => new Set(prev).add(user.user_id))
@@ -228,7 +234,7 @@ export default function Friends() {
                       label="Remove"
                       icon={UserMinus}
                       tone="ghost"
-                      onClick={() => removeFriend(f.friend_id)}
+                      onClick={() => setRemoving(f.friend_id)}
                     />
                   }
                 />
@@ -264,6 +270,15 @@ export default function Friends() {
           onClose={() => setModalOpen(false)}
           onRequest={requestFriend}
           sentTo={sentTo}
+        />
+
+        <ConfirmDialog
+          open={!!removing}
+          title={`Remove ${removingFriend?.full_name ?? 'friend'}?`}
+          message="They will be removed from your friends list and you will no longer see each other's posts. You can send them a new friend request later."
+          confirmLabel="Remove Friend"
+          onConfirm={() => removeFriend(removing)}
+          onClose={() => setRemoving(null)}
         />
       </div>
     </MainLayout>
