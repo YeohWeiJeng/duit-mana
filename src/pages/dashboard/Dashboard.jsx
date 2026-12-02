@@ -289,7 +289,7 @@ export default function Dashboard() {
                 <Plus size={18} />
                 Add Transaction
               </Button>
-              <Button variant="secondary" size="lg" className="w-full">
+              <Button variant="secondary" size="lg" className="w-full" to="/expenses/scan">
                 <ScanLine size={18} />
                 Scan Receipt
               </Button>

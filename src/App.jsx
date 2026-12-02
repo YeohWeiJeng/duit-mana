@@ -4,6 +4,7 @@ import Login from './pages/auth/Login'
 import Register from './pages/auth/Register'
 import Dashboard from './pages/dashboard/Dashboard'
 import Expenses from './pages/expenses/Expenses'
+import ReceiptScan from './pages/expenses/ReceiptScan'
 import Community from './pages/community/Community'
 import Friends from './pages/community/Friends'
 import Groups from './pages/groups/Groups'
@@ -59,6 +60,7 @@ function App() {
 
           <Route path="/" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
           <Route path="/expenses" element={<ProtectedRoute><Expenses /></ProtectedRoute>} />
+          <Route path="/expenses/scan" element={<ProtectedRoute><ReceiptScan /></ProtectedRoute>} />
           <Route path="/community" element={<ProtectedRoute><Community /></ProtectedRoute>} />
           <Route path="/friends" element={<ProtectedRoute><Friends /></ProtectedRoute>} />
           <Route path="/groups" element={<ProtectedRoute><Groups /></ProtectedRoute>} />

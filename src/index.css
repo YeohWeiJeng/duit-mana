@@ -18,6 +18,19 @@
 
   --radius-card: 1.5rem;
   --shadow-card: 0 8px 24px rgba(17, 17, 17, 0.08);
+
+  /* Receipt scanner sweep line (Phase 4) */
+  --animate-scan: scan 2.2s ease-in-out infinite;
+
+  @keyframes scan {
+    0%,
+    100% {
+      top: 8%;
+    }
+    50% {
+      top: 88%;
+    }
+  }
 }
 
 body {

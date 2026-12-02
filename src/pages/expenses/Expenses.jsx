@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Search, ArrowDownUp, Plus } from 'lucide-react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { Plus, ScanLine, Search, ArrowDownUp } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
 import AddTransactionModal from '../../components/common/AddTransactionModal'
 import Button from '../../components/common/Button'
@@ -75,8 +76,21 @@ function TransactionRow({ tx }) {
 export default function Expenses() {
   const [filter, setFilter] = useState('all')
   const [search, setSearch] = useState('')
-  const [modalOpen, setModalOpen] = useState(false)
+  const [modalOpenState, setModalOpen] = useState(false)
   const fab = useFab()
+  const location = useLocation()
+  const navigate = useNavigate()
+
+  // The receipt scan flow navigates here with { state: { prefill } } so the
+  // Add Transaction modal opens pre-filled with the extracted receipt
+  // details. Closing it clears the router state so the next manual
+  // "Add Transaction" starts fresh.
+  const prefill = location.state?.prefill
+  const modalOpen = modalOpenState || !!prefill
+  function closeModal() {
+    setModalOpen(false)
+    if (prefill) navigate('.', { replace: true, state: null })
+  }
 
   // Register the real Add Transaction modal as this page's mobile FAB
   // action; clear it when leaving the page so other pages fall back to
@@ -84,11 +98,16 @@ export default function Expenses() {
   useEffect(() => {
     fab?.setAction({
       label: 'Add Transaction',
-      content: <AddTransactionModal onClose={() => setModalOpen(false)} />,
+      content: (
+        <AddTransactionModal
+          onClose={closeModal}
+          initial={prefill}
+        />
+      ),
     })
     return () => fab?.setAction(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [prefill])
 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase()
@@ -158,6 +177,10 @@ export default function Expenses() {
             <Plus size={18} />
             Add Transaction
           </Button>
+          <Button variant="secondary" onClick={() => navigate('/expenses/scan')}>
+            <ScanLine size={18} />
+            Scan Receipt
+          </Button>
         </div>
 
         {/* Summary strip */}
@@ -215,7 +238,11 @@ export default function Expenses() {
           ))
         )}
 
-        <AddTransactionModal open={modalOpen} onClose={() => setModalOpen(false)} />
+        <AddTransactionModal
+          open={modalOpen}
+          onClose={closeModal}
+          initial={prefill}
+        />
       </div>
     </MainLayout>
   )

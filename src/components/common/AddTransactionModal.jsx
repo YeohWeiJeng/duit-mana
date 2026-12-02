@@ -18,15 +18,21 @@ const TYPE_TABS = [
   { value: 'transfer', label: 'Transfer', active: 'bg-primary text-white' },
 ]
 
-export default function AddTransactionModal({ open, onClose }) {
-  const [type, setType] = useState('expense')
-  const [amount, setAmount] = useState('')
-  const [categoryId, setCategoryId] = useState('')
-  const [accountId, setAccountId] = useState('')
-  const [toAccountId, setToAccountId] = useState('')
-  const [description, setDescription] = useState('')
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 16))
-  const [location, setLocation] = useState('')
+/**
+ * `initial` (optional) pre-fills the form — used by the receipt scan flow,
+ * which passes the extracted receipt fields via router state.
+ */
+export default function AddTransactionModal({ open, onClose, initial }) {
+  const [type, setType] = useState(initial?.transaction_type ?? 'expense')
+  const [amount, setAmount] = useState(initial?.amount ?? '')
+  const [categoryId, setCategoryId] = useState(initial?.category_id ?? '')
+  const [accountId, setAccountId] = useState(initial?.account_id ?? '')
+  const [toAccountId, setToAccountId] = useState(initial?.to_account_id ?? '')
+  const [description, setDescription] = useState(initial?.description ?? '')
+  const [date, setDate] = useState(
+    () => initial?.date ?? new Date().toISOString().slice(0, 16)
+  )
+  const [location, setLocation] = useState(initial?.location ?? '')
   const [error, setError] = useState('')
 
   const relevantCategories = categories.filter(
@@ -34,14 +40,14 @@ export default function AddTransactionModal({ open, onClose }) {
   )
 
   function reset() {
-    setType('expense')
-    setAmount('')
-    setCategoryId('')
-    setAccountId('')
-    setToAccountId('')
-    setDescription('')
-    setDate(new Date().toISOString().slice(0, 16))
-    setLocation('')
+    setType(initial?.transaction_type ?? 'expense')
+    setAmount(initial?.amount ?? '')
+    setCategoryId(initial?.category_id ?? '')
+    setAccountId(initial?.account_id ?? '')
+    setToAccountId(initial?.to_account_id ?? '')
+    setDescription(initial?.description ?? '')
+    setDate(initial?.date ?? new Date().toISOString().slice(0, 16))
+    setLocation(initial?.location ?? '')
     setError('')
   }
 

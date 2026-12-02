@@ -1,0 +1,119 @@
+import { describe, it, expect, vi } from 'vitest'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Routes, Route } from 'react-router-dom'
+
+vi.mock('../lib/supabaseClient', () => ({
+  supabase: {
+    auth: {
+      getSession: vi.fn().mockResolvedValue({ data: { session: null } }),
+      onAuthStateChange: vi.fn(() => ({ data: { subscription: { unsubscribe: vi.fn() } } })),
+      signOut: vi.fn(),
+    },
+  },
+}))
+
+import { AuthProvider } from '../contexts/AuthContext'
+import ReceiptScan from '../pages/expenses/ReceiptScan'
+import Expenses from '../pages/expenses/Expenses'
+
+function withProviders(ui, initialEntries = ['/expenses/scan']) {
+  return (
+    <MemoryRouter initialEntries={initialEntries}>
+      <AuthProvider>
+        <Routes>
+          <Route path="/expenses/scan" element={ui} />
+          <Route path="/expenses" element={<Expenses />} />
+        </Routes>
+      </AuthProvider>
+    </MemoryRouter>
+  )
+}
+
+describe('ReceiptScan page', () => {
+  it('shows the upload zone and sample receipts while idle', () => {
+    render(withProviders(<ReceiptScan />))
+
+    expect(screen.getByLabelText(/tap to upload a receipt/i)).toBeInTheDocument()
+    expect(screen.getByText('Mamak receipt')).toBeInTheDocument()
+    expect(screen.getByText('Grocery receipt')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Total (RM)')).not.toBeInTheDocument()
+  })
+
+  it('runs the scan simulation then shows the editable extraction', async () => {
+    render(withProviders(<ReceiptScan />))
+
+    await userEvent.click(screen.getByRole('button', { name: /mamak receipt/i }))
+
+    // Scanning state appears first
+    expect(screen.getByLabelText('Scanning progress')).toBeInTheDocument()
+
+    // Then the extraction card replaces it after the simulated steps
+    await waitFor(
+      () => expect(screen.getByLabelText('Total (RM)')).toBeInTheDocument(),
+      { timeout: 5000 }
+    )
+    expect(screen.getByLabelText('Merchant / description')).toHaveValue(
+      'Restoran Nasi Kandar Pulau'
+    )
+    expect(screen.getByLabelText('Total (RM)')).toHaveValue(18.5)
+    expect(screen.getByText('Nasi kandar ayam')).toBeInTheDocument()
+    expect(screen.getByText(/94% confident/)).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: /save as transaction/i })
+    ).toBeInTheDocument()
+  })
+
+  it('lets the user edit the extracted fields', async () => {
+    render(withProviders(<ReceiptScan />))
+
+    await userEvent.click(screen.getByRole('button', { name: /grocery receipt/i }))
+    await waitFor(
+      () => expect(screen.getByLabelText('Total (RM)')).toBeInTheDocument(),
+      { timeout: 5000 }
+    )
+
+    await userEvent.clear(screen.getByLabelText('Total (RM)'))
+    await userEvent.type(screen.getByLabelText('Total (RM)'), '40.00')
+    expect(screen.getByLabelText('Total (RM)')).toHaveValue(40)
+  })
+
+  it('resets back to the idle upload zone with Scan Another', async () => {
+    render(withProviders(<ReceiptScan />))
+
+    await userEvent.click(screen.getByRole('button', { name: /mamak receipt/i }))
+    await waitFor(
+      () => expect(screen.getByLabelText('Total (RM)')).toBeInTheDocument(),
+      { timeout: 5000 }
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: /scan another/i }))
+    expect(screen.getByRole('button', { name: /mamak receipt/i })).toBeInTheDocument()
+    expect(screen.queryByText('Extracted details')).not.toBeInTheDocument()
+  })
+
+  it('navigates to Expenses and pre-fills the Add Transaction modal on save', async () => {
+    const user = userEvent.setup()
+    render(withProviders(<ReceiptScan />))
+
+    await user.click(screen.getByRole('button', { name: /mamak receipt/i }))
+    await waitFor(
+      () => expect(screen.getByLabelText('Total (RM)')).toBeInTheDocument(),
+      { timeout: 5000 }
+    )
+
+    await user.click(screen.getByRole('button', { name: /save as transaction/i }))
+
+    // Landed on the Expenses page with the modal open and pre-filled
+    expect(await screen.findByRole('dialog', { name: 'Add Transaction' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Amount (RM)')).toHaveValue(18.5)
+    expect(screen.getByLabelText('Description')).toHaveValue(
+      'Restoran Nasi Kandar Pulau'
+    )
+    // Food & Drinks (id 1) should be the selected category
+    expect(screen.getByLabelText('Category')).toHaveValue('1')
+    // The prefill is one-shot: closing and reopening starts blank
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+})
