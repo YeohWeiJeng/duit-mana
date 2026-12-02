@@ -1,34 +1,59 @@
 /**
  * Demo group store — module-level mutable state so group edits (create,
- * invite, add expense, repay, delete expense) survive navigation between
- * the Groups list and GroupDetails pages within a session. The backend
- * phase replaces every exported function with a Supabase query; pages
- * otherwise stay unchanged.
+ * invite, add expense, repay, close, delete expense) survive navigation
+ * between the Groups list and GroupDetails pages within a session. The
+ * backend phase replaces every exported function with a Supabase query;
+ * pages otherwise stay unchanged.
  *
- * net_balance is RECOMPUTED from expenses + repayments on every mutation
- * (delta-based) rather than stored as truth — same invariant the real
- * schema should enforce.
- *
- * Membership mirrors the recommended group_members schema: every member
- * row carries a status ('active' | 'invited'). Invited members have NOT
- * joined yet — they are excluded from balances, splits and settlements
- * until they accept.
+ * Membership model mirrors the recommended schema (planning/
+ * DATABASE_STRUCTURE_PLAN.md):
+ * - members[] rows carry status 'active' | 'invited' (joined people).
+ * - invites[] carries the invitation lifecycle per person:
+ *   { user_id, status: 'pending' | 'declined' } — a declined invite is
+ *   kept so the owner's invite modal can offer "Invite Again".
+ * - Invited members are invisible to money math until they accept.
+ * - Groups carry status 'active' | 'closed' (closed = read-only).
+ * - net_balance is always RECOMPUTED from expenses + repayments, never
+ *   trusted from stored values.
  */
 import { mockGroups as seedGroups } from './index'
 import { mockProfile } from './index'
 
 export const MY_ID = mockProfile[0].id
 
-// Seed balances are recomputed at init — the stored JSON values are not
-// trusted as truth (they had drifted from the expenses/repayments). Seed
-// members default to 'active' status (only new invites start pending).
-let groups = seedGroups.map((g) => ({
+// Seed balances are recomputed at init — stored values are not trusted
+// (they had drifted from the expenses). Seed members default to 'active';
+// seed groups default to 'active' status with an empty invite list.
+const seededGroups = seedGroups.map((g) => ({
   ...g,
+  status: g.status ?? 'active',
+  invites: g.invites ?? [],
   members: computeBalances({
     ...g,
     members: g.members.map((m) => ({ ...m, status: m.status ?? 'active' })),
   }),
 }))
+
+// Demo group where I am the INVITEE (not the owner) — shows the
+// invitation card + self-only accept flow on the Groups page.
+const invitedDemoGroup = {
+  id: '44444444-0000-4000-8000-0000000000999',
+  name: 'Badminton Kaki',
+  description: 'Weekly court booking at Setapak',
+  owner_id: 'b2c3d4e5-0001-4000-8000-000000000005',
+  status: 'active',
+  members: [
+    { user_id: 'b2c3d4e5-0001-4000-8000-000000000005', full_name: 'Daniel Wong', is_owner: true, status: 'active', net_balance: '0.00' },
+    { user_id: 'b2c3d4e5-0001-4000-8000-000000000006', full_name: 'Nurul Aisyah', is_owner: false, status: 'active', net_balance: '0.00' },
+    { user_id: MY_ID, full_name: nameFor(MY_ID), is_owner: false, status: 'invited', net_balance: '0.00' },
+  ],
+  invites: [{ user_id: MY_ID, status: 'pending' }],
+  expenses: [],
+  repayments: [],
+  created_at: new Date().toISOString(),
+}
+
+let groups = [invitedDemoGroup, ...seededGroups]
 const listeners = new Set()
 
 function uid(prefix) {
@@ -115,25 +140,21 @@ function updateGroup(groupId, updater) {
 }
 
 /**
- * Creates a group. memberIds: ids of friends to INVITE at creation — the
- * creator joins as active owner; invitees start with 'invited' status
- * and must accept before they appear in splits or balances.
+ * Creates a group. inviteIds: friends to INVITE at creation — the
+ * creator joins as active owner; invitees get a pending invitation and
+ * must accept before they count in splits or balances.
  */
 export function createGroup(name, description, inviteIds = []) {
   const group = {
     id: uid('grp'),
     name,
     description: description || '',
+    owner_id: MY_ID,
+    status: 'active',
     members: [
       { user_id: MY_ID, full_name: nameFor(MY_ID), is_owner: true, status: 'active', net_balance: '0.00' },
-      ...inviteIds.map((id) => ({
-        user_id: id,
-        full_name: nameFor(id),
-        is_owner: false,
-        status: 'invited',
-        net_balance: '0.00',
-      })),
     ],
+    invites: inviteIds.map((id) => ({ user_id: id, status: 'pending' })),
     expenses: [],
     repayments: [],
     created_at: new Date().toISOString(),
@@ -143,52 +164,121 @@ export function createGroup(name, description, inviteIds = []) {
   return group
 }
 
-/** Owner invites a friend: pending until they accept. Real app sends a
-    notification; a dedicated group_invitations table is suggested in
-    planning/ARCHITECTURE_SUGGESTIONS.md (A6). */
+/** Owner invites a friend: pending until they accept. Re-inviting
+    someone who previously DECLINED is allowed (a new invitation row in
+    the real schema — see ARCHITECTURE_SUGGESTIONS.md A6). The real app
+    also sends a notification. */
 export function inviteMember(groupId, userId) {
-  const name = nameFor(userId)
   updateGroup(groupId, (g) => {
-    const existing = g.members.find((m) => m.user_id === userId)
-    if (existing) return g
+    if (g.members.some((m) => m.user_id === userId && m.status !== 'invited')) return g
+    if (g.members.some((m) => m.user_id === userId && m.status === 'invited')) {
+      // Already invited (pending) — nothing to do.
+      return g
+    }
+    const declinedInvite = (g.invites ?? []).find(
+      (i) => i.user_id === userId && i.status === 'declined'
+    )
+    if (declinedInvite) {
+      // Re-invite: flip the declined record back to pending.
+      return {
+        ...g,
+        invites: g.invites.map((i) =>
+          i.user_id === userId ? { ...i, status: 'pending' } : i
+        ),
+      }
+    }
     return {
       ...g,
       members: [
         ...g.members,
-        { user_id: userId, full_name: name, is_owner: false, status: 'invited', net_balance: '0.00' },
+        { user_id: userId, full_name: nameFor(userId), is_owner: false, status: 'invited', net_balance: '0.00' },
       ],
+      invites: [...(g.invites ?? []), { user_id: userId, status: 'pending' }],
     }
   })
   return getGroup(groupId)
 }
 
-/** Demo convenience for untoggling in the Invite modal: cancels a
-    pending invitation (or removes an active member in demo spirit). */
+/** Owner cancels a pending invitation (demo: also the untoggle path). */
 export function cancelInvitation(groupId, userId) {
   updateGroup(groupId, (g) => ({
     ...g,
-    members: g.members.filter((m) => m.user_id !== userId),
+    members: g.members.filter((m) => !(m.user_id === userId && m.status === 'invited')),
+    invites: (g.invites ?? []).filter(
+      (i) => !(i.user_id === userId && i.status === 'pending')
+    ),
   }))
   return getGroup(groupId)
 }
 
-/** Invitee accepts: flips status to active and they join the splits. */
+/** Invitee ACCEPTS: member becomes active and the invite record closes. */
 export function acceptInvitation(groupId, userId) {
   updateGroup(groupId, (g) => ({
     ...g,
     members: g.members.map((m) =>
       m.user_id === userId ? { ...m, status: 'active' } : m
     ),
+    invites: (g.invites ?? []).filter(
+      (i) => !(i.user_id === userId && i.status === 'pending')
+    ),
   }))
   return getGroup(groupId)
 }
 
+/** Invitee REJECTS: invited member row removed, invite recorded as
+    declined so the owner later sees "Invite Again". */
+export function rejectInvitation(groupId, userId) {
+  updateGroup(groupId, (g) => ({
+    ...g,
+    members: g.members.filter((m) => !(m.user_id === userId && m.status === 'invited')),
+    invites: (g.invites ?? []).map((i) =>
+      i.user_id === userId && i.status === 'pending'
+        ? { ...i, status: 'declined' }
+        : i
+    ),
+  }))
+  return getGroup(groupId)
+}
+
+/** Whether this person has previously declined an invite to the group
+    (drives the "Invite Again" button state). */
+export function hasDeclined(group, userId) {
+  return (group.invites ?? []).some(
+    (i) => i.user_id === userId && i.status === 'declined'
+  )
+}
+
+/** Owner closes the group — allowed only when every active member's
+    balance is settled. Returns { ok, error } like a real API would. */
+export function closeGroup(groupId) {
+  const group = getGroup(groupId)
+  if (!group) return { ok: false, error: 'Group not found.' }
+  const unsettled = group.members.filter(
+    (m) => m.status !== 'invited' && Number(m.net_balance) !== 0
+  )
+  if (unsettled.length > 0) {
+    return {
+      ok: false,
+      error: 'All balances must be settled before the group can be closed.',
+    }
+  }
+  updateGroup(groupId, (g) => ({ ...g, status: 'closed', closed_at: new Date().toISOString() }))
+  return { ok: true }
+}
+
+/** Owner reopens a closed group (fully reversible — no confirm needed). */
+export function reactivateGroup(groupId) {
+  updateGroup(groupId, (g) => ({ ...g, status: 'active', closed_at: null }))
+  return { ok: true }
+}
+
 /**
- * Adds a group expense and returns the group. splits: [{user_id, amount}]
- * in numeric ringgit — already validated by the caller. Callers must only
- * include ACTIVE members (the UI enforces this).
+ * Adds a group expense. splits: [{user_id, amount}] in numeric ringgit —
+ * validated by the caller. Only ACTIVE members, and the group must not
+ * be closed (closed groups are read-only).
  */
 export function addGroupExpense(groupId, { payerId, description, amount, splitMode, splits, date }) {
+  if (getGroup(groupId)?.status === 'closed') return getGroup(groupId)
   updateGroup(groupId, (g) => ({
     ...g,
     expenses: [
@@ -213,6 +303,7 @@ export function addGroupExpense(groupId, { payerId, description, amount, splitMo
 }
 
 export function deleteGroupExpense(groupId, expenseId) {
+  if (getGroup(groupId)?.status === 'closed') return getGroup(groupId)
   updateGroup(groupId, (g) => ({
     ...g,
     expenses: g.expenses.filter((e) => e.id !== expenseId),
@@ -221,6 +312,7 @@ export function deleteGroupExpense(groupId, expenseId) {
 }
 
 export function addRepayment(groupId, { fromId, toId, amount }) {
+  if (getGroup(groupId)?.status === 'closed') return getGroup(groupId)
   updateGroup(groupId, (g) => ({
     ...g,
     repayments: [

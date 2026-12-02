@@ -6,14 +6,14 @@ import AddTransactionModal from '../../components/common/AddTransactionModal'
 import Button from '../../components/common/Button'
 import { useFab } from '../../components/common/FabContext'
 import { Avatar } from '../../components/common/Navbar'
+import { getGroups, subscribe, MY_ID } from '../../data/mock/groupStore'
 import profile from '../../data/mock/profile.json'
 import accounts from '../../data/mock/accounts.json'
 import categories from '../../data/mock/categories.json'
-import { mockTransactions as transactions, mockGroups as groups } from '../../data/mock'
+import { mockTransactions as transactions } from '../../data/mock'
 import { formatCurrency } from '../../utils/formatCurrency'
 
 const ME = profile[0]
-const MY_ID = ME.id
 
 const ACCOUNT_ICONS = { cash: Wallet, ewallet: Wallet, bank: Wallet }
 
@@ -112,6 +112,9 @@ function RecentTransaction({ tx }) {
 }
 
 export default function Dashboard() {
+  const [groups, setGroups] = useState(getGroups)
+  useEffect(() => subscribe(setGroups), [])
+
   const [modalOpen, setModalOpen] = useState(false)
   const fab = useFab()
 
@@ -133,11 +136,21 @@ export default function Dashboard() {
     .sort((a, b) => new Date(b.transaction_date) - new Date(a.transaction_date))
     .slice(0, 5)
 
-  // Group debts: negative net_balance in my membership rows means I owe.
+  // Group debts from ACTIVE groups only (closed groups excluded); if a
+  // closed group still holds balances, surface a hint instead of
+  // silently dropping them.
   const myDebts = []
   const owedToMe = []
+  let closedUnsettled = 0
   for (const group of groups) {
-    const me = group.members.find((m) => m.user_id === MY_ID)
+    if (group.status === 'closed') {
+      const closedMe = group.members.find((m) => m.user_id === MY_ID)
+      if (closedMe && Number(closedMe.net_balance) !== 0) {
+        closedUnsettled += Math.abs(Number(closedMe.net_balance))
+      }
+      continue
+    }
+    const me = group.members.find((m) => m.user_id === MY_ID && m.status !== 'invited')
     if (!me || me.net_balance === '0.00') continue
     const entry = { groupName: group.name, amount: Math.abs(Number(me.net_balance)) }
     if (Number(me.net_balance) < 0) myDebts.push(entry)
@@ -291,6 +304,12 @@ export default function Dashboard() {
             >
               Settle up <ArrowRight size={14} />
             </Link>
+            {closedUnsettled > 0 && (
+              <p className="mt-2 text-center text-xs text-ink/50">
+                Including {formatCurrency(closedUnsettled)} unsettled in
+                closed groups
+              </p>
+            )}
           </section>
 
           <section

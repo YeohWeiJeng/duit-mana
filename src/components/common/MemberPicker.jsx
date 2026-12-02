@@ -1,8 +1,12 @@
 /**
- * Shared member picker: shows the most recent 5 friends by default as
- * tappable rows, with a search bar that covers ALL friends so older ones
- * stay reachable (same pattern as the post composer's transaction picker;
- * the group-expense forms reuse it too).
+ * Shared member picker with two variants:
+ * - 'invite': each row carries an explicit action button — Invite →
+ *   Cancel (and "Invite Again" for people who previously declined) — so
+ *   the user always knows they are inviting, not just selecting.
+ * - 'select': rows toggle on tap (kept for future uses).
+ *
+ * Shows the most recent 5 friends by default, with a search bar covering
+ * ALL friends so older ones stay reachable.
  *
  * NOTE for the social-module owner (Jason): "recent active friends" is
  * currently a hardcoded FRIEND_DIRECTORY in groupStore.js. Replace its
@@ -10,7 +14,7 @@
  * first) — this component needs no changes.
  */
 import { useState } from 'react'
-import { Check, Search } from 'lucide-react'
+import { Check, Search, UserPlus, X } from 'lucide-react'
 import { Avatar } from './Navbar'
 import { FRIEND_DIRECTORY } from '../../data/mock/groupStore'
 
@@ -19,13 +23,17 @@ const RECENT_LIMIT = 5
 export default function MemberPicker({
   selectedIds,
   onToggle,
+  onInvite,
+  variant = 'select',
   excludeIds = [],
+  declinedIds = [],
   label = 'Members',
   searchLabel = 'Search friends to add',
   emptyText = 'No friends match your search.',
   hint,
 }) {
   const [query, setQuery] = useState('')
+  const declined = new Set(declinedIds)
 
   const excluded = new Set(excludeIds)
   const candidates = FRIEND_DIRECTORY.filter((f) => !excluded.has(f.user_id))
@@ -35,6 +43,15 @@ export default function MemberPicker({
       )
     : candidates
   const options = query.trim() ? matching : matching.slice(0, RECENT_LIMIT)
+
+  const rowLabel = (friend) =>
+    variant === 'invite'
+      ? // Action buttons carry their own accessible names; the row's
+        // text is the person's name only.
+        friend.full_name
+      : selectedIds.has(friend.user_id)
+        ? `${friend.full_name} (selected)`
+        : `Select ${friend.full_name}`
 
   return (
     <div
@@ -59,25 +76,51 @@ export default function MemberPicker({
 
       <ul aria-label={`${label} options`} className="max-h-44 space-y-1 overflow-y-auto">
         {options.map((friend) => {
-          const selected = selectedIds.has(friend.user_id)
+          const selected = selectedIds?.has(friend.user_id) ?? false
           return (
-            <li key={friend.user_id}>
-              <button
-                type="button"
-                aria-pressed={selected}
-                onClick={() => onToggle(friend.user_id)}
-                className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm transition ${
-                  selected
-                    ? 'bg-primary text-white'
-                    : 'bg-white text-ink hover:bg-primary-light/30'
-                }`}
-              >
-                <Avatar name={friend.full_name} colorIndex={friend.full_name.length % 4} />
-                <span className="min-w-0 flex-1 truncate font-medium">
-                  {friend.full_name}
-                </span>
-                {selected && <Check size={16} className="shrink-0" />}
-              </button>
+            <li
+              key={friend.user_id}
+              className="flex items-center gap-2 rounded-xl px-3 py-2 bg-white"
+            >
+              <Avatar name={friend.full_name} colorIndex={friend.full_name.length % 4} />
+              <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
+                {friend.full_name}
+              </span>
+              {variant === 'invite' ? (
+                selected ? (
+                  <button
+                    type="button"
+                    onClick={() => onToggle(friend.user_id)}
+                    className="flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-expense/40 bg-white px-3 text-xs font-semibold text-expense transition hover:bg-expense/10"
+                  >
+                    <X size={14} />
+                    Cancel
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onInvite(friend.user_id)}
+                    className="flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-primary px-3 text-xs font-semibold text-white transition hover:bg-primary/90"
+                  >
+                    <UserPlus size={14} />
+                    {declined.has(friend.user_id) ? 'Invite Again' : 'Invite'}
+                  </button>
+                )
+              ) : (
+                <button
+                  type="button"
+                  aria-pressed={selected}
+                  aria-label={rowLabel(friend)}
+                  onClick={() => onToggle(friend.user_id)}
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition ${
+                    selected
+                      ? 'bg-primary text-white'
+                      : 'border border-primary-light text-ink/40 hover:bg-primary-light/30'
+                  }`}
+                >
+                  {selected ? <Check size={16} /> : <UserPlus size={16} className="opacity-0" />}
+                </button>
+              )}
             </li>
           )
         })}

@@ -22,6 +22,8 @@ import {
   inviteMember,
   cancelInvitation,
   acceptInvitation,
+  closeGroup,
+  reactivateGroup,
   MY_ID,
 } from '../../data/mock/groupStore'
 import { formatCurrency } from '../../utils/formatCurrency'
@@ -451,34 +453,39 @@ function RepaymentModal({ open, onClose, group }) {
 function InviteModal({ open, onClose, group }) {
   const [pickedIds, setPickedIds] = useState(() => new Set())
 
-  function toggle(id) {
+  function invite(id) {
+    setPickedIds((prev) => new Set(prev).add(id))
+    inviteMember(group.id, id)
+  }
+
+  function cancel(id) {
     setPickedIds((prev) => {
       const next = new Set(prev)
-      if (next.has(id)) {
-        next.delete(id)
-        cancelInvitation(group.id, id)
-      } else {
-        next.add(id)
-        inviteMember(group.id, id)
-      }
+      next.delete(id)
       return next
     })
+    cancelInvitation(group.id, id)
   }
 
   return (
     <Modal open={open} onClose={onClose} title="Invite Members" maxWidth="max-w-md">
       <MemberPicker
+        variant="invite"
         selectedIds={pickedIds}
-        onToggle={toggle}
+        onInvite={invite}
+        onToggle={cancel}
+        declinedIds={(group.invites ?? [])
+          .filter((i) => i.status === 'declined')
+          .map((i) => i.user_id)}
         // Hide people already invited/active — except those picked in this
-        // session, who must stay visible so they can be untoggled.
+        // session, who must stay visible so they can be cancelled.
         excludeIds={group.members
           .filter((m) => !pickedIds.has(m.user_id))
           .map((m) => m.user_id)}
         label="Invite members"
         searchLabel="Search friends to invite"
         emptyText="All your friends are already invited or members."
-        hint="Tap to send an invitation — untap to cancel it (demo only)."
+        hint="Invite sends a pending invitation — Cancel withdraws it (demo only)."
       />
     </Modal>
   )
@@ -493,18 +500,22 @@ export default function GroupDetails() {
   const [repayModalOpen, setRepayModalOpen] = useState(false)
   const [memberModalOpen, setMemberModalOpen] = useState(false)
   const [deleting, setDeleting] = useState(null)
+  const [confirmingClose, setConfirmingClose] = useState(false)
   const fab = useFab()
 
-  // Register the Add Expense modal as this page's mobile FAB action.
+  const isClosed = group?.status === 'closed'
+
+  // Register the Add Expense modal as this page's mobile FAB action
+  // (active groups only — closed groups are read-only).
   useEffect(() => {
-    if (!group) return
+    if (!group || group.status === 'closed') return undefined
     fab?.setAction({
       label: 'Add Expense',
       content: <AddExpenseModal onClose={() => setExpenseModalOpen(false)} group={group} />,
     })
     return () => fab?.setAction(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [group?.id])
+  }, [group?.id, group?.status])
 
   const settlements = useMemo(
     () => (group ? suggestSettlements(group.members) : []),
@@ -569,10 +580,12 @@ export default function GroupDetails() {
             <h2 id="members-heading" className="text-xs font-semibold uppercase tracking-wide text-ink/60">
               Members ({group.members.filter((m) => m.status !== 'invited').length})
             </h2>
-            <Button size="sm" variant="secondary" onClick={() => setMemberModalOpen(true)}>
-              <Plus size={14} />
-              Invite
-            </Button>
+            {!isClosed && (
+              <Button size="sm" variant="secondary" onClick={() => setMemberModalOpen(true)}>
+                <Plus size={14} />
+                Invite
+              </Button>
+            )}
           </div>
           <ul className="divide-y divide-primary-light/40">
             {group.members.map((m) => {
@@ -596,28 +609,27 @@ export default function GroupDetails() {
                     </p>
                   </div>
                   {invited ? (
-                    m.user_id === MY_ID ? null : (
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        {/* Demo affordance for what the invitee sees in
-                            their notifications in the real app */}
-                        <button
-                          type="button"
-                          onClick={() => acceptInvitation(group.id, m.user_id)}
-                          className="flex h-9 items-center gap-1.5 rounded-full bg-income px-3 text-xs font-semibold text-white transition hover:bg-income/90"
-                        >
-                          <Check size={14} />
-                          <span className="hidden sm:inline">Accept (as invitee)</span>
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Cancel invitation for ${m.full_name}`}
-                          onClick={() => cancelInvitation(group.id, m.user_id)}
-                          className="flex h-9 items-center gap-1.5 rounded-full border border-expense/40 bg-white px-3 text-xs font-semibold text-expense transition hover:bg-expense/10"
-                        >
-                          <X size={14} />
-                          <span className="hidden sm:inline">Cancel invitation</span>
-                        </button>
-                      </div>
+                    m.user_id === MY_ID ? (
+                      // Self-only acceptance: I can accept MY invitation
+                      // here; nobody can accept on someone else's behalf.
+                      <button
+                        type="button"
+                        onClick={() => acceptInvitation(group.id, MY_ID)}
+                        className="flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-income px-3 text-xs font-semibold text-white transition hover:bg-income/90"
+                      >
+                        <Check size={14} />
+                        Accept
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        aria-label={`Cancel invitation for ${m.full_name}`}
+                        onClick={() => cancelInvitation(group.id, m.user_id)}
+                        className="flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-expense/40 bg-white px-3 text-xs font-semibold text-expense transition hover:bg-expense/10"
+                      >
+                        <X size={14} />
+                        <span className="hidden sm:inline">Cancel invitation</span>
+                      </button>
                     )
                   ) : (
                     <p
@@ -671,16 +683,26 @@ export default function GroupDetails() {
           </section>
         )}
 
+        {/* Closed banner (shown instead of action affordances) */}
+        {isClosed && (
+          <p className="rounded-2xl border border-ink/15 bg-ink/5 px-4 py-3 text-sm text-ink/60">
+            This group is closed — history is read-only. No new expenses,
+            repayments or invites.
+          </p>
+        )}
+
         {/* Expenses */}
         <section aria-labelledby="expenses-heading" className={sectionClass}>
           <div className="flex items-center justify-between border-b border-primary-light/50 bg-primary-light/20 px-4 py-2">
             <h2 id="expenses-heading" className="text-xs font-semibold uppercase tracking-wide text-ink/60">
               Expenses ({group.expenses.length})
             </h2>
-            <Button size="sm" className="hidden md:inline-flex" onClick={() => setExpenseModalOpen(true)}>
-              <Plus size={14} />
-              Add Expense
-            </Button>
+            {!isClosed && (
+              <Button size="sm" className="hidden md:inline-flex" onClick={() => setExpenseModalOpen(true)}>
+                <Plus size={14} />
+                Add Expense
+              </Button>
+            )}
           </div>
           {group.expenses.length === 0 ? (
             <p className="px-4 py-8 text-center text-sm text-ink/50">
@@ -714,14 +736,16 @@ export default function GroupDetails() {
                             </p>
                           )}
                         </div>
-                        <button
-                          type="button"
-                          aria-label={`Delete expense ${expense.description}`}
-                          onClick={() => setDeleting(expense.id)}
-                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-ink/40 transition hover:bg-expense/10 hover:text-expense"
-                        >
-                          <Trash2 size={15} />
-                        </button>
+                        {!isClosed && (
+                          <button
+                            type="button"
+                            aria-label={`Delete expense ${expense.description}`}
+                            onClick={() => setDeleting(expense.id)}
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-ink/40 transition hover:bg-expense/10 hover:text-expense"
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        )}
                       </div>
                       <p className="mt-1.5 truncate text-xs text-ink/40">
                         Split:{' '}
@@ -768,6 +792,61 @@ export default function GroupDetails() {
         />
         <RepaymentModal open={repayModalOpen} onClose={() => setRepayModalOpen(false)} group={group} />
         <InviteModal open={memberModalOpen} onClose={() => setMemberModalOpen(false)} group={group} />
+
+        {/* Group lifecycle: Close (settled groups only) / Reactivate */}
+        <section aria-label="Group lifecycle" className="pt-2">
+          {isClosed ? (
+            <div className="rounded-card border border-primary-light/60 bg-white p-5 text-center shadow-[0_8px_24px_rgba(17,17,17,0.08)]">
+              <p className="text-sm text-ink/60">
+                This group is closed. Its history stays available to every
+                member.
+              </p>
+              <Button variant="secondary" className="mt-3 w-full" onClick={() => reactivateGroup(group.id)}>
+                Reactivate Group
+              </Button>
+            </div>
+          ) : (
+            (() => {
+              const unsettled = group.members.filter(
+                (m) => m.status !== 'invited' && Number(m.net_balance) !== 0
+              )
+              const canClose = unsettled.length === 0 && group.members.some((m) => m.user_id === MY_ID)
+              return (
+                <div className="rounded-card border border-primary-light/60 bg-white p-5 text-center shadow-[0_8px_24px_rgba(17,17,17,0.08)]">
+                  <p className="text-sm text-ink/60">
+                    Done with this group? Close it to make it read-only.
+                  </p>
+                  {unsettled.length > 0 && (
+                    <p className="mt-1 text-xs text-ink/50">
+                      Settle all balances first ({unsettled.length} member
+                      {unsettled.length === 1 ? '' : 's'} still unsettled).
+                    </p>
+                  )}
+                  <Button
+                    variant="secondary"
+                    className="mt-3 w-full"
+                    disabled={!canClose}
+                    onClick={() => setConfirmingClose(true)}
+                  >
+                    Close Group
+                  </Button>
+                </div>
+              )
+            })()
+          )}
+        </section>
+
+        <ConfirmDialog
+          open={confirmingClose}
+          title={`Close "${group.name}"?`}
+          message="The group becomes read-only: no new expenses, repayments or invites. Everyone's history stays visible, and you can reactivate the group at any time."
+          confirmLabel="Close Group"
+          onConfirm={() => {
+            closeGroup(group.id)
+            setConfirmingClose(false)
+          }}
+          onClose={() => setConfirmingClose(false)}
+        />
 
         <ConfirmDialog
           open={!!deleting}

@@ -121,8 +121,9 @@ describe('Dashboard', () => {
     await renderDashboard()
 
     expect(screen.getByRole('heading', { name: /group debts/i })).toBeInTheDocument()
-    // Dinner club: my share 50, paid 20, repaid 10 -> net owed 40.
-    expect(screen.getByText('Frenz Dinner Club: ' + formatCurrency(40))).toBeInTheDocument()
+    // Balance is RECOMPUTED from expenses/repayments (mock stored values
+    // are ignored): my share 35, paid 20, repaid 10 -> net owed 5.
+    expect(screen.getByText('Frenz Dinner Club: ' + formatCurrency(5))).toBeInTheDocument()
   })
 
   it('notification and drawer entry points render', async () => {
