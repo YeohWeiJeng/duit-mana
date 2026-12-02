@@ -33,18 +33,21 @@ export function DesktopSidebar() {
       </NavLink>
 
       <nav aria-label="Main navigation" className="flex flex-1 flex-col gap-2">
-        {NAV_ITEMS.map((item) => (
+        {NAV_ITEMS.map(({ to, label, end, Icon }) => (
           <NavLink
-            key={item.to}
-            to={item.to}
-            end={item.end}
+            key={to}
+            to={to}
+            end={end}
             className={({ isActive }) =>
               `flex items-center justify-center gap-3 rounded-2xl px-3 py-3 text-sm font-medium transition lg:justify-start ${
                 isActive ? activeClass : inactiveClass
               }`
             }
           >
-            {item.label}
+            {/* Custom duotone icon beside the word (word hidden on the
+                narrow rail, shown on the wide sidebar) */}
+            <Icon size={20} className="shrink-0" />
+            <span className="hidden lg:inline">{label}</span>
           </NavLink>
         ))}
       </nav>
@@ -118,18 +121,20 @@ export function MobileTabBar() {
   )
 }
 
-function TabLink({ item }) {
+function TabLink({ item: { to, label, end, Icon } }) {
   return (
     <NavLink
-      to={item.to}
-      end={item.end}
+      to={to}
+      end={end}
+      aria-label={label}
       className={({ isActive }) =>
-        `flex flex-1 flex-col items-center gap-1 py-2.5 text-xs font-medium ${
-          isActive ? 'bg-white/15 text-white' : 'text-white/70'
+        `flex flex-1 flex-col items-center justify-center py-2.5 ${
+          isActive ? 'bg-white/15' : ''
         }`
       }
     >
-      {item.label}
+      {/* Icon-only tab (mobile): the accessible name carries the word */}
+      <Icon size={24} />
     </NavLink>
   )
 }
@@ -194,19 +199,20 @@ export function MobileDrawer({ open, onClose }) {
         </div>
 
         <nav aria-label="Drawer navigation" className="flex flex-col gap-1">
-          {NAV_ITEMS.map((item) => (
+          {NAV_ITEMS.map(({ to, label, end, Icon }) => (
             <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end}
+              key={to}
+              to={to}
+              end={end}
               onClick={onClose}
               className={({ isActive }) =>
-                `rounded-2xl px-4 py-3 text-sm font-medium transition ${
+                `flex items-center gap-3 rounded-2xl px-4 py-3 text-sm font-medium transition ${
                   isActive ? 'bg-white text-primary' : 'text-white/80 hover:bg-white/10 hover:text-white'
                 }`
               }
             >
-              {item.label}
+              <Icon size={20} className="shrink-0" />
+              {label}
             </NavLink>
           ))}
         </nav>

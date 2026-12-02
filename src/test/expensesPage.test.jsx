@@ -30,7 +30,7 @@ function withProviders(ui, initialEntries = ['/expenses']) {
 }
 
 describe('Expenses list page', () => {
-  it('renders search, filter tabs and all mock transactions', async () => {
+  it('renders search, filter tabs and this-month transactions by default', async () => {
     render(withProviders(<Expenses />))
 
     expect(screen.getByLabelText('Search transactions')).toBeInTheDocument()
@@ -39,10 +39,54 @@ describe('Expenses list page', () => {
 
     expect(screen.getByText('Nasi lemak + iced tea at Mamak')).toBeInTheDocument()
     expect(screen.getByText('Weekly allowance')).toBeInTheDocument()
-    expect(screen.getByText('Top up eWallet')).toBeInTheDocument()
+    // Top up (3 days) and Movie ticket (4 days) fall in LAST month
+    // (month boundary) — hidden by the This-Month default
+    expect(screen.queryByText('Top up eWallet')).not.toBeInTheDocument()
 
-    // Summary strip counts all 7 mock transactions
+    // Summary strip counts the 5 this-month mock transactions
+    expect(screen.getByText(/5 transactions/i)).toBeInTheDocument()
+  })
+
+  it('All Time reveals transactions from previous months', async () => {
+    const user = userEvent.setup()
+    render(withProviders(<Expenses />))
+
+    await user.click(screen.getByRole('tab', { name: 'All Time' }))
+    expect(screen.getByText('Top up eWallet')).toBeInTheDocument()
+    expect(screen.getByText('Movie ticket')).toBeInTheDocument()
     expect(screen.getByText(/7 transactions/i)).toBeInTheDocument()
+  })
+
+  it('custom date range wins over the period chips', async () => {
+    const user = userEvent.setup()
+    render(withProviders(<Expenses />))
+
+    const today = new Date()
+    const fmt = (d) => d.toISOString().slice(0, 10)
+    const start = new Date(today)
+    start.setDate(start.getDate() - 1)
+    await user.type(screen.getByLabelText('Range start date'), fmt(start))
+    await user.type(screen.getByLabelText('Range end date'), fmt(today))
+
+    // Yesterday + today only
+    expect(screen.getByText(/3 transactions/i)).toBeInTheDocument()
+    expect(screen.queryByText('Movie ticket')).not.toBeInTheDocument()
+  })
+
+  it('sorts by highest amount with a flat list', async () => {
+    const user = userEvent.setup()
+    render(withProviders(<Expenses />))
+
+    await user.click(screen.getByRole('tab', { name: 'All Time' }))
+    await user.click(screen.getByRole('button', { name: 'Sort transactions' }))
+    const listbox = screen.getByRole('listbox', { name: 'Sort transactions' })
+    await user.click(within(listbox).getByRole('option', { name: 'Highest amount' }))
+
+    // Day-group headers flatten away; first row is the RM 300 income
+    const flatList = screen.getByRole('list', { name: 'Transactions' })
+    const rows = within(flatList).getAllByRole('listitem')
+    expect(within(rows[0]).getByText('Weekly allowance')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Today' })).not.toBeInTheDocument()
   })
 
   it('filters by transaction type', async () => {
@@ -65,6 +109,8 @@ describe('Expenses list page', () => {
     expect(screen.queryByText('Weekly allowance')).not.toBeInTheDocument()
 
     await user.clear(screen.getByLabelText('Search transactions'))
+    // Movie ticket is last month — switch to All Time to reach it
+    await user.click(screen.getByRole('tab', { name: 'All Time' }))
     await user.type(screen.getByLabelText('Search transactions'), 'mid valley')
     expect(screen.getByText('Movie ticket')).toBeInTheDocument()
     expect(screen.queryByText('Weekly allowance')).not.toBeInTheDocument()

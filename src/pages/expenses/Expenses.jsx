@@ -5,10 +5,24 @@ import MainLayout from '../../components/layout/MainLayout'
 import AddTransactionModal from '../../components/common/AddTransactionModal'
 import Button from '../../components/common/Button'
 import { useFab } from '../../components/common/FabContext'
+import Dropdown from '../../components/common/Dropdown'
 import accounts from '../../data/mock/accounts.json'
 import categories from '../../data/mock/categories.json'
 import { mockTransactions as transactions } from '../../data/mock'
 import { formatCurrency } from '../../utils/formatCurrency'
+
+const PERIODS = [
+  { value: 'this-month', label: 'This Month' },
+  { value: 'last-month', label: 'Last Month' },
+  { value: 'all', label: 'All Time' },
+]
+
+const SORTS = [
+  { value: 'newest', label: 'Newest first' },
+  { value: 'oldest', label: 'Oldest first' },
+  { value: 'highest', label: 'Highest amount' },
+  { value: 'lowest', label: 'Lowest amount' },
+]
 
 const FILTERS = [
   { value: 'all', label: 'All' },
@@ -73,10 +87,28 @@ function TransactionRow({ tx }) {
   )
 }
 
+function startOfDay(dateStr) {
+  const d = new Date(dateStr)
+  d.setHours(0, 0, 0, 0)
+  return d
+}
+function endOfDay(dateStr) {
+  const d = new Date(dateStr)
+  d.setHours(23, 59, 59, 999)
+  return d
+}
+
 export default function Expenses() {
   const [filter, setFilter] = useState('all')
   const [search, setSearch] = useState('')
   const [modalOpenState, setModalOpen] = useState(false)
+  const [sort, setSort] = useState('newest')
+  // Period filter: this month (default) / last month / all time / custom
+  // date range. A complete custom range wins over the chips.
+  const [period, setPeriod] = useState('this-month')
+  const [rangeStart, setRangeStart] = useState('')
+  const [rangeEnd, setRangeEnd] = useState('')
+  const rangeActive = rangeStart !== '' && rangeEnd !== ''
   const fab = useFab()
   const location = useLocation()
   const navigate = useNavigate()
@@ -109,9 +141,29 @@ export default function Expenses() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefill])
 
+  const periodFiltered = useMemo(() => {
+    if (rangeActive) {
+      const from = startOfDay(rangeStart)
+      const to = endOfDay(rangeEnd)
+      return transactions.filter((t) => {
+        const d = new Date(t.transaction_date)
+        return d >= from && d <= to
+      })
+    }
+    if (period === 'all') return transactions
+    const now = new Date()
+    const offset = period === 'last-month' ? -1 : 0
+    const from = new Date(now.getFullYear(), now.getMonth() + offset, 1)
+    const to = new Date(now.getFullYear(), now.getMonth() + offset + 1, 1)
+    return transactions.filter((t) => {
+      const d = new Date(t.transaction_date)
+      return d >= from && d < to
+    })
+  }, [period, rangeStart, rangeEnd, rangeActive])
+
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase()
-    return transactions
+    const result = periodFiltered
       .filter((t) => filter === 'all' || t.transaction_type === filter)
       .filter(
         (t) =>
@@ -119,11 +171,24 @@ export default function Expenses() {
           t.description.toLowerCase().includes(query) ||
           (t.location ?? '').toLowerCase().includes(query)
       )
-      .sort((a, b) => new Date(b.transaction_date) - new Date(a.transaction_date))
-  }, [filter, search])
+    // Amount sorts produce a flat ordered list; date sorts keep
+    // newest-first for the day-grouped rendering below.
+    if (sort === 'highest' || sort === 'lowest') {
+      return [...result].sort((a, b) =>
+        sort === 'highest'
+          ? Number(b.amount) - Number(a.amount)
+          : Number(a.amount) - Number(b.amount)
+      )
+    }
+    return [...result].sort(
+      (a, b) => new Date(b.transaction_date) - new Date(a.transaction_date)
+    )
+  }, [periodFiltered, filter, search, sort])
 
-  // Group the sorted list into day buckets for date headers.
+  // Group into day buckets for date headers — only for date sorts;
+  // amount sorts render a flat ordered list.
   const groups = useMemo(() => {
+    if (sort === 'highest' || sort === 'lowest') return null
     const byDay = new Map()
     for (const tx of filtered) {
       const label = dateLabel(tx.transaction_date)
@@ -131,7 +196,7 @@ export default function Expenses() {
       byDay.get(label).push(tx)
     }
     return [...byDay.entries()]
-  }, [filtered])
+  }, [filtered, sort])
 
   return (
     <MainLayout title="Expenses">
@@ -183,6 +248,68 @@ export default function Expenses() {
           </Button>
         </div>
 
+        {/* Period chips + custom range + sort */}
+        <div className="flex flex-col gap-3 rounded-2xl border border-primary-light/60 bg-white px-4 py-3 shadow-[0_4px_12px_rgba(17,17,17,0.06)] lg:flex-row lg:items-center">
+          <div
+            role="tablist"
+            aria-label="Filter by period"
+            className="flex gap-1 rounded-full bg-primary-light/25 p-1"
+          >
+            {PERIODS.map((p) => (
+              <button
+                key={p.value}
+                role="tab"
+                aria-selected={!rangeActive && period === p.value}
+                onClick={() => {
+                  setPeriod(p.value)
+                  setRangeStart('')
+                  setRangeEnd('')
+                }}
+                className={`rounded-full px-3 py-1 text-sm font-medium transition ${
+                  !rangeActive && period === p.value
+                    ? 'bg-primary text-white'
+                    : 'text-ink/60 hover:text-ink'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Custom date range — wins over the chips when complete */}
+          <div className="flex items-center gap-2 text-sm">
+            <span className="text-xs font-medium text-ink/50">Custom:</span>
+            <input
+              type="date"
+              value={rangeStart}
+              max={rangeEnd || undefined}
+              onChange={(e) => setRangeStart(e.target.value)}
+              aria-label="Range start date"
+              className="rounded-lg border border-primary-light bg-white px-2 py-1.5 text-sm text-ink outline-none focus:border-primary"
+            />
+            <span className="text-ink/40">–</span>
+            <input
+              type="date"
+              value={rangeEnd}
+              min={rangeStart || undefined}
+              onChange={(e) => setRangeEnd(e.target.value)}
+              aria-label="Range end date"
+              className="rounded-lg border border-primary-light bg-white px-2 py-1.5 text-sm text-ink outline-none focus:border-primary"
+            />
+          </div>
+
+          <div className="lg:ml-auto">
+            <Dropdown
+              label="Sort transactions"
+              options={SORTS}
+              value={sort}
+              onChange={setSort}
+              minWidth="10rem"
+              align="right"
+            />
+          </div>
+        </div>
+
         {/* Summary strip */}
         <div className="flex items-center gap-2 rounded-2xl border border-primary-light/60 bg-white px-4 py-3 text-sm">
           <ArrowDownUp size={16} className="text-primary" />
@@ -211,14 +338,25 @@ export default function Expenses() {
           </span>
         </div>
 
-        {/* Grouped transaction list */}
-        {groups.length === 0 ? (
+        {/* Transaction list: day-grouped (date sorts) or flat (amount sorts) */}
+        {filtered.length === 0 ? (
           <div className="rounded-card border border-primary-light/60 bg-white p-10 text-center">
             <p className="text-sm font-medium text-ink">No transactions found</p>
             <p className="mt-1 text-sm text-ink/50">
-              Try another search term or filter, or add one with the + button.
+              Try another search term, widen the period, or add one with the + button.
             </p>
           </div>
+        ) : groups === null ? (
+          <section
+            aria-label="Transactions"
+            className="overflow-hidden rounded-card border border-primary-light/60 bg-white shadow-[0_8px_24px_rgba(17,17,17,0.08)]"
+          >
+            <ul aria-label="Transactions" className="divide-y divide-primary-light/40">
+              {filtered.map((tx) => (
+                <TransactionRow key={tx.id} tx={tx} />
+              ))}
+            </ul>
+          </section>
         ) : (
           groups.map(([label, dayTransactions]) => (
             <section

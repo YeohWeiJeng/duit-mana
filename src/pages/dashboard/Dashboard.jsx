@@ -8,7 +8,8 @@ import { useFab } from '../../components/common/FabContext'
 import { Avatar } from '../../components/common/Navbar'
 import { getGroups, subscribe, MY_ID } from '../../data/mock/groupStore'
 import profile from '../../data/mock/profile.json'
-import accounts from '../../data/mock/accounts.json'
+import { getAccounts, subscribe as subscribeAccounts } from '../../data/mock/accountStore'
+import { X } from 'lucide-react'
 import categories from '../../data/mock/categories.json'
 import { mockTransactions as transactions } from '../../data/mock'
 import { formatCurrency } from '../../utils/formatCurrency'
@@ -70,6 +71,8 @@ function greeting() {
 }
 
 function RecentTransaction({ tx }) {
+  // Module-scope helper: read accounts straight from the store
+  const accounts = getAccounts()
   const category = categories.find((c) => c.id === tx.category_id)
   const isIncome = tx.transaction_type === 'income'
   const isTransfer = tx.transaction_type === 'transfer'
@@ -114,6 +117,14 @@ function RecentTransaction({ tx }) {
 export default function Dashboard() {
   const [groups, setGroups] = useState(getGroups)
   useEffect(() => subscribe(setGroups), [])
+  const [accounts, setAccounts] = useState(getAccounts)
+  useEffect(() => subscribeAccounts(setAccounts), [])
+  const [balanceNudgeDismissed, setBalanceNudgeDismissed] = useState(false)
+  // First-run nudge: shown while every account still has a zero opening
+  // balance, unless dismissed.
+  const showBalanceNudge =
+    !balanceNudgeDismissed &&
+    accounts.every((a) => Number(a.opening_balance) === 0)
 
   const [modalOpen, setModalOpen] = useState(false)
   const fab = useFab()
@@ -205,6 +216,33 @@ export default function Dashboard() {
               <span className="font-bold text-white">{formatCurrency(totalBalance)}</span>
             </p>
           </section>
+
+          {/* First-run nudge: set opening balances */}
+          {showBalanceNudge && (
+            <div className="flex items-center gap-3 rounded-2xl border border-accent/30 bg-accent/10 px-4 py-3 text-sm">
+              <span className="min-w-0 flex-1 text-ink/80">
+                Just started?{' '}
+                <span className="font-semibold text-ink">
+                  Set your starting balances
+                </span>{' '}
+                on your Profile so your numbers are accurate.
+              </span>
+              <Link
+                to="/profile"
+                className="shrink-0 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-primary/90"
+              >
+                Set now
+              </Link>
+              <button
+                type="button"
+                aria-label="Dismiss balance nudge"
+                onClick={() => setBalanceNudgeDismissed(true)}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-ink/50 transition hover:bg-white/60 hover:text-ink"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
 
           {/* Account balance cards */}
           <section aria-labelledby="accounts-heading">

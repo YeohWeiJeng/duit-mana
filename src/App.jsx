@@ -1,4 +1,5 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+import { lazy, Suspense } from 'react'
 import { AuthProvider, useAuth } from './contexts/AuthContext'
 import { FabProvider } from './components/common/FabContext'
 import Login from './pages/auth/Login'
@@ -10,8 +11,19 @@ import Community from './pages/community/Community'
 import Friends from './pages/community/Friends'
 import Groups from './pages/groups/Groups'
 import GroupDetails from './pages/groups/GroupDetails'
-import Analytics from './pages/analytics/Analytics'
 import Profile from './pages/profile/Profile'
+
+// Analytics pulls in the Recharts bundle (~500 kB) — lazy-load it so the
+// chart code only downloads when someone opens the page.
+const Analytics = lazy(() => import('./pages/analytics/Analytics'))
+
+function ChartFallback() {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-[#F0F7FB] text-ink/50">
+      Loading charts…
+    </div>
+  )
+}
 
 // Blocks private pages until the user logs in
 function ProtectedRoute({ children }) {
@@ -67,7 +79,16 @@ function App() {
           <Route path="/friends" element={<ProtectedRoute><Friends /></ProtectedRoute>} />
           <Route path="/groups" element={<ProtectedRoute><Groups /></ProtectedRoute>} />
           <Route path="/groups/:id" element={<ProtectedRoute><GroupDetails /></ProtectedRoute>} />
-          <Route path="/analytics" element={<ProtectedRoute><Analytics /></ProtectedRoute>} />
+          <Route
+            path="/analytics"
+            element={
+              <ProtectedRoute>
+                <Suspense fallback={<ChartFallback />}>
+                  <Analytics />
+                </Suspense>
+              </ProtectedRoute>
+            }
+          />
           <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
           <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

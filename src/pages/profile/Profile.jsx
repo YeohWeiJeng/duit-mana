@@ -29,7 +29,7 @@ import Button from '../../components/common/Button'
 import { Avatar } from '../../components/common/Navbar'
 import { useAuth } from '../../contexts/AuthContext'
 import profile from '../../data/mock/profile.json'
-import accounts from '../../data/mock/accounts.json'
+import { getAccounts, subscribe as subscribeAccounts, updateAccount } from '../../data/mock/accountStore'
 import categories from '../../data/mock/categories.json'
 import { mockTransactions as transactions } from '../../data/mock'
 import {
@@ -94,7 +94,8 @@ function EditPostModal({ open, onClose, initial, onSave }) {
     .map((t) => ({
       ...t,
       category_name: categories.find((c) => c.id === t.category_id)?.name ?? 'Uncategorised',
-      account_name: accounts.find((a) => a.id === t.account_id)?.name ?? '—',
+      account_name:
+        getAccounts().find((a) => a.id === t.account_id)?.name ?? '—',
     }))
 
   const [content, setContent] = useState(initial?.content ?? '')
@@ -357,6 +358,90 @@ export function PublicProfileCard({ name, memberSince }) {
   )
 }
 
+/** Edit Account modal — sets the account's opening balance (and name).
+    Balances everywhere derive from opening_balance, so this is the
+    honest way to seed a wallet (never fake income, which would distort
+    analytics). */
+function EditAccountModal({ open, onClose, account, onSave }) {
+  const [name, setName] = useState(account?.name ?? '')
+  const [opening, setOpening] = useState(account?.opening_balance ?? '')
+  const [error, setError] = useState('')
+
+  function submit(e) {
+    e.preventDefault()
+    setError('')
+    const value = Number(opening)
+    if (!name.trim()) {
+      setError('Please enter the account name.')
+      return
+    }
+    if (Number.isNaN(value) || value < 0) {
+      setError('Opening balance must be zero or a positive number.')
+      return
+    }
+    onSave({ name: name.trim(), openingBalance: value.toFixed(2) })
+    onClose()
+  }
+
+  const inputClass =
+    'w-full rounded-xl border border-primary-light bg-white px-4 py-2.5 text-sm text-ink outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20'
+
+  return (
+    <Modal open={open} onClose={onClose} title="Edit Account" maxWidth="max-w-sm">
+      <form onSubmit={submit} className="space-y-4">
+        {error && (
+          <div
+            role="alert"
+            className="rounded-xl border border-expense/30 bg-expense/10 px-3 py-2 text-sm text-expense"
+          >
+            {error}
+          </div>
+        )}
+        <div>
+          <label htmlFor="acct-name" className="mb-1 block text-sm font-medium text-ink/80">
+            Account name
+          </label>
+          <input
+            id="acct-name"
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className={inputClass}
+          />
+        </div>
+        <div>
+          <label htmlFor="acct-opening" className="mb-1 block text-sm font-medium text-ink/80">
+            Opening balance (RM)
+          </label>
+          <input
+            id="acct-opening"
+            type="number"
+            min="0"
+            step="0.01"
+            value={opening}
+            onChange={(e) => setOpening(e.target.value)}
+            placeholder="0.00"
+            className={inputClass}
+          />
+          <p className="mt-1 text-xs text-ink/50">
+            The money you already had when you started using the app. Your
+            balance = this + income − expenses. Recording it as income
+            would distort your analytics.
+          </p>
+        </div>
+        <div className="flex gap-2 pt-1">
+          <Button type="button" variant="secondary" className="flex-1" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" className="flex-1">
+            Save
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
 export default function Profile() {
   const { logout } = useAuth()
   const navigate = useNavigate()
@@ -372,8 +457,11 @@ export default function Profile() {
   const [filter, setFilter] = useState('all')
   const [sort, setSort] = useState('newest')
   const [page, setPage] = useState(1)
+  const [editingAccount, setEditingAccount] = useState(null)
   const [privateAmounts, setPrivateAmounts] = useState(false)
   const [emailNotif, setEmailNotif] = useState(true)
+  const [accounts, setAccounts] = useState(getAccounts)
+  useEffect(() => subscribeAccounts(setAccounts), [])
 
   useEffect(() => subscribe(setPosts), [])
   useEffect(() => subscribeGroups(setGroups), [])
@@ -501,11 +589,21 @@ export default function Profile() {
           </div>
           <ul className="divide-y divide-primary-light/40">
             {accounts.map((account) => (
-              <li key={account.id} className="flex items-center justify-between px-4 py-3">
-                <span className="text-sm font-medium text-ink">{account.name}</span>
+              <li key={account.id} className="flex items-center justify-between gap-2 px-4 py-3">
+                <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
+                  {account.name}
+                </span>
                 <span className="text-sm font-bold text-ink">
                   {formatCurrency(currentBalance(account))}
                 </span>
+                <button
+                  type="button"
+                  aria-label={`Edit account ${account.name}`}
+                  onClick={() => setEditingAccount(account)}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-ink/40 transition hover:bg-primary-light/30 hover:text-primary"
+                >
+                  <Pencil size={15} />
+                </button>
               </li>
             ))}
           </ul>
@@ -710,6 +808,18 @@ export default function Profile() {
             onClose={() => setEditingPost(null)}
             initial={editingPost}
             onSave={handleSavePost}
+          />
+        )}
+
+        {/* Edit account modal (opening balance — the honest seed) */}
+        {editingAccount && (
+          <EditAccountModal
+            open
+            onClose={() => setEditingAccount(null)}
+            account={editingAccount}
+            onSave={({ name, openingBalance }) =>
+              updateAccount(editingAccount.id, { name, openingBalance })
+            }
           />
         )}
 
