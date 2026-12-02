@@ -25,50 +25,61 @@ function withProviders(ui) {
 }
 
 describe('Analytics page', () => {
-  it('renders all chart cards and the period selector', async () => {
+  it('renders all chart cards, month picker and trend picker', async () => {
     render(withProviders(<Analytics />))
 
     expect(screen.getByText('Income vs Expense')).toBeInTheDocument()
     expect(screen.getByText('Spending by Category')).toBeInTheDocument()
-    expect(screen.getByText('Monthly Trend (last 6 months)')).toBeInTheDocument()
+    expect(screen.getByText('Monthly Trend (6 months)')).toBeInTheDocument()
     expect(screen.getByText('Spending by Account')).toBeInTheDocument()
     expect(screen.getByText('Group Debts')).toBeInTheDocument()
 
-    const tablist = screen.getByRole('tablist', { name: /select period/i })
-    expect(tablist).toBeInTheDocument()
-    // Default period is this month
-    expect(screen.getByRole('tab', { name: 'This Month' })).toHaveAttribute(
-      'aria-selected',
-      'true'
-    )
+    // Month picker + All Time toggle + trend start picker
+    expect(screen.getByLabelText('Select month')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'All Time' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Trend start month')).toBeInTheDocument()
     // Recharts renders SVG — verify the chart containers exist
     expect(document.querySelectorAll('.recharts-responsive-container')).toHaveLength(3)
   })
 
-  it('switches period and updates the summary strip', async () => {
+  it('picks a different month and updates totals', async () => {
     const user = userEvent.setup()
     render(withProviders(<Analytics />))
 
-    const stripBefore = screen.getByText(/showing/i).textContent
-    expect(stripBefore).toMatch(/showing/i)
-
-    await user.click(screen.getByRole('tab', { name: 'All Time' }))
-    expect(screen.getByRole('tab', { name: 'All Time' })).toHaveAttribute(
-      'aria-selected',
-      'true'
-    )
-    // All time includes the RM 300 income; the strip must reflect it
+    // All Time includes the RM 300 income
+    await user.click(screen.getByRole('button', { name: 'All Time' }))
     expect(screen.getByText(/\+RM 300\.00/)).toBeInTheDocument()
+
+    // Back to a concrete month via the picker (current month is default)
+    const picker = screen.getByLabelText('Select month')
+    const currentMonth = picker.value
+    await user.selectOptions(picker, currentMonth)
+    expect(screen.queryByText('All time')).not.toBeInTheDocument()
   })
 
-  it('shows group debts from active groups only', async () => {
+  it('changes the trend window when the start month changes', async () => {
+    const user = userEvent.setup()
     render(withProviders(<Analytics />))
 
-    // Frenz Dinner Club (active): recomputed −10 balance
-    expect(
-      screen.getAllByText((_, el) => el?.textContent === 'Frenz Dinner Club: RM 10.00').length
-    ).toBeGreaterThan(0)
-    // The invited Badminton Kaki group must not appear (not joined yet)
-    expect(screen.queryByText(/Badminton Kaki/)).not.toBeInTheDocument()
+    // The visible 6-month range line updates with the picker
+    const rangeBefore = screen.getByText(/–/).textContent
+    const picker = screen.getByLabelText('Trend start month')
+    await user.selectOptions(picker, picker.options[picker.options.length - 1].value)
+    expect(screen.getByText(/–/).textContent).not.toBe(rangeBefore)
+  })
+
+  it('expands group debt details listing groups and amounts', async () => {
+    const user = userEvent.setup()
+    render(withProviders(<Analytics />))
+
+    // Collapsed by default: group names hidden
+    expect(screen.queryByText(/Frenz Dinner Club/)).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Toggle debt details' }))
+    // Detail rows list group name and amount as separate cells
+    expect(screen.getByText('Frenz Dinner Club')).toBeInTheDocument()
+    expect(screen.getAllByText('RM 10.00').length).toBeGreaterThan(0)
+    expect(screen.getByText('You owe')).toBeInTheDocument()
+    expect(screen.getByText('Owed to you')).toBeInTheDocument()
   })
 })

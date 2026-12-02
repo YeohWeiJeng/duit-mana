@@ -1,9 +1,10 @@
 /**
  * Analytics page — charts over the user's personal transactions, all in
- * the mockup theme. Period selector filters every chart; the monthly
- * trend always shows the last 6 months regardless of the selection.
- * Demo data comes from the mock transactions (normalised to "now" so the
- * current month always has content). Backend phase swaps the data source.
+ * the mockup theme. The summary charts cover any single month (month
+ * picker) or all time; the monthly trend has its own 6-month window
+ * (user picks the start month). Group debts expand for details.
+ * Demo data comes from the mock transactions (normalised to "now" so
+ * recent months always have content). Backend phase swaps the source.
  */
 import { useEffect, useMemo, useState } from 'react'
 import {
@@ -19,18 +20,17 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
+import { ChevronDown, Users } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
-import { Users } from 'lucide-react'
 import accounts from '../../data/mock/accounts.json'
 import categories from '../../data/mock/categories.json'
 import { mockTransactions as transactions } from '../../data/mock'
 import { getGroups, subscribe, MY_ID } from '../../data/mock/groupStore'
 import { formatCurrency } from '../../utils/formatCurrency'
 
-const PERIODS = [
-  { value: 'this-month', label: 'This Month' },
-  { value: 'last-month', label: 'Last Month' },
-  { value: 'all', label: 'All Time' },
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
 ]
 
 // Theme palette for the category donut (mockup colors first, then fills).
@@ -39,34 +39,51 @@ const DONUT_COLORS = [
   '#111111', '#E5484D', '#30A46C',
 ]
 
-function startOfToday() {
-  const d = new Date()
-  d.setHours(0, 0, 0, 0)
-  return d
+/** Month key "YYYY-MM" helpers. */
+function monthKey(date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
 }
 
-function monthStart(offsetMonths = 0) {
-  const d = startOfToday()
-  d.setDate(1)
-  d.setMonth(d.getMonth() + offsetMonths)
-  return d
+function monthLabel(key) {
+  const [year, month] = key.split('-').map(Number)
+  return `${MONTH_NAMES[month - 1]} ${year}`
 }
 
-function monthEnd(offsetMonths = 0) {
-  return monthStart(offsetMonths + 1)
+function shortMonthLabel(key) {
+  const [, month] = key.split('-').map(Number)
+  return MONTH_NAMES[month - 1].slice(0, 3)
 }
 
-function inPeriod(tx, period) {
-  const date = new Date(tx.transaction_date)
-  if (period === 'all') return true
-  if (period === 'this-month') return date >= monthStart(0) && date < monthEnd(0)
-  return date >= monthStart(-1) && date < monthEnd(-1)
+function monthStart(key) {
+  const [year, month] = key.split('-').map(Number)
+  return new Date(year, month - 1, 1)
 }
 
-function periodLabel(period) {
-  if (period === 'all') return 'All time'
-  const d = monthStart(period === 'last-month' ? -1 : 0)
-  return d.toLocaleDateString('en-MY', { month: 'long', year: 'numeric' })
+function monthEnd(key) {
+  const [year, month] = key.split('-').map(Number)
+  return new Date(year, month, 1)
+}
+
+/** Available months for pickers: the last 24 months, newest first. */
+function availableMonths() {
+  const keys = []
+  const now = new Date()
+  for (let i = 0; i < 24; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1)
+    keys.push(monthKey(d))
+  }
+  return keys
+}
+
+/** Six consecutive month keys starting at startKey (chronological). */
+function sixMonthWindow(startKey) {
+  const [year, month] = startKey.split('-').map(Number)
+  const keys = []
+  for (let i = 0; i < 6; i++) {
+    const d = new Date(year, month - 1 + i, 1)
+    keys.push(monthKey(d))
+  }
+  return keys
 }
 
 function ChartCard({ title, children }) {
@@ -88,14 +105,40 @@ const tooltipStyle = {
   fontSize: '0.8rem',
 }
 
+function MonthSelect({ value, onChange, label, months }) {
+  return (
+    <select
+      aria-label={label}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className="rounded-full border border-primary-light bg-white px-3 py-1.5 text-sm font-medium text-ink outline-none transition focus:border-primary"
+    >
+      {months.map((key) => (
+        <option key={key} value={key}>
+          {monthLabel(key)}
+        </option>
+      ))}
+    </select>
+  )
+}
+
 export default function Analytics() {
-  const [period, setPeriod] = useState('this-month')
+  const months = useMemo(() => availableMonths(), [])
+  const [month, setMonth] = useState(months[0]) // current month
+  const [trendStart, setTrendStart] = useState(months[0])
+  const [showDebtDetails, setShowDebtDetails] = useState(false)
   const [groups, setGroups] = useState(getGroups)
   useEffect(() => subscribe(setGroups), [])
 
+  const inMonth = (t, key) => {
+    const d = new Date(t.transaction_date)
+    return d >= monthStart(key) && d < monthEnd(key)
+  }
+
+  // All-time vs single-month transactions
   const periodTx = useMemo(
-    () => transactions.filter((t) => inPeriod(t, period)),
-    [period]
+    () => (month === 'all' ? transactions : transactions.filter((t) => inMonth(t, month))),
+    [month]
   )
   const expenses = useMemo(
     () => periodTx.filter((t) => t.transaction_type === 'expense'),
@@ -133,28 +176,19 @@ export default function Analytics() {
     return [...totals.entries()].map(([name, value]) => ({ name, value }))
   }, [expenses])
 
-  // Monthly trend: last 6 months, always (income vs expense)
+  // Monthly trend: fixed 6-month window starting at the picked month
   const trendData = useMemo(() => {
-    const months = []
-    for (let i = 5; i >= 0; i--) {
-      const from = monthStart(-i)
-      const to = monthEnd(-i)
-      const inMonth = (t) => {
-        const d = new Date(t.transaction_date)
-        return d >= from && d < to
-      }
-      months.push({
-        name: from.toLocaleDateString('en-MY', { month: 'short' }),
-        Income: transactions
-          .filter((t) => t.transaction_type === 'income' && inMonth(t))
-          .reduce((s, t) => s + Number(t.amount), 0),
-        Expense: transactions
-          .filter((t) => t.transaction_type === 'expense' && inMonth(t))
-          .reduce((s, t) => s + Number(t.amount), 0),
-      })
-    }
-    return months
-  }, [])
+    return sixMonthWindow(trendStart).map((key) => ({
+      name: shortMonthLabel(key),
+      fullLabel: monthLabel(key),
+      Income: transactions
+        .filter((t) => t.transaction_type === 'income' && inMonth(t, key))
+        .reduce((s, t) => s + Number(t.amount), 0),
+      Expense: transactions
+        .filter((t) => t.transaction_type === 'expense' && inMonth(t, key))
+        .reduce((s, t) => s + Number(t.amount), 0),
+    }))
+  }, [trendStart])
 
   // Group debts from active groups only (same logic as the dashboard)
   const myDebts = []
@@ -173,37 +207,45 @@ export default function Analytics() {
   return (
     <MainLayout title="Analytics">
       <div className="mx-auto max-w-5xl space-y-4">
-        {/* Summary strip + period selector */}
-        <div className="flex flex-col gap-3 rounded-card border border-primary-light/60 bg-white p-4 shadow-[0_8px_24px_rgba(17,17,17,0.08)] sm:flex-row sm:items-center">
-          <p className="text-sm text-ink/60">
-            Showing <span className="font-semibold text-ink">{periodLabel(period)}</span> ·{' '}
-            <span className="font-semibold text-income">
-              +{formatCurrency(totalIncome)}
-            </span>{' '}
-            in /{' '}
-            <span className="font-semibold text-expense">
-              −{formatCurrency(totalExpense)}
-            </span>{' '}
-            out
-          </p>
-          <div
-            role="tablist"
-            aria-label="Select period"
-            className="flex gap-1 rounded-full bg-primary-light/25 p-1 sm:ml-auto"
-          >
-            {PERIODS.map((p) => (
+        {/* Summary strip + month picker */}
+        <div className="rounded-card border border-primary-light/60 bg-white p-4 shadow-[0_8px_24px_rgba(17,17,17,0.08)]">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <p className="text-sm text-ink/60">
+              Showing{' '}
+              <span className="font-semibold text-ink">
+                {month === 'all' ? 'all time' : monthLabel(month)}
+              </span>
+            </p>
+            <div className="flex items-center gap-2 sm:ml-auto">
+              <MonthSelect
+                label="Select month"
+                value={month === 'all' ? months[0] : month}
+                onChange={setMonth}
+                months={months}
+              />
               <button
-                key={p.value}
-                role="tab"
-                aria-selected={period === p.value}
-                onClick={() => setPeriod(p.value)}
+                type="button"
+                aria-pressed={month === 'all'}
+                onClick={() => setMonth(month === 'all' ? months[0] : 'all')}
                 className={`rounded-full px-3 py-1.5 text-sm font-medium transition ${
-                  period === p.value ? 'bg-primary text-white' : 'text-ink/60 hover:text-ink'
+                  month === 'all'
+                    ? 'bg-primary text-white'
+                    : 'border border-primary-light text-ink/60 hover:text-ink'
                 }`}
               >
-                {p.label}
+                All Time
               </button>
-            ))}
+            </div>
+          </div>
+          {/* In/out totals on their own row — centered side by side on
+              mobile instead of running inline after "Showing …" */}
+          <div className="mt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-sm sm:mt-0 sm:justify-end">
+            <span className="font-semibold text-income">
+              +{formatCurrency(totalIncome)} in
+            </span>
+            <span className="font-semibold text-expense">
+              −{formatCurrency(totalExpense)} out
+            </span>
           </div>
         </div>
 
@@ -262,8 +304,23 @@ export default function Analytics() {
           </ChartCard>
         </div>
 
-        {/* Monthly trend */}
-        <ChartCard title="Monthly Trend (last 6 months)">
+        {/* Monthly trend with its own 6-month range picker */}
+        <ChartCard
+          title={
+            <span className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              Monthly Trend (6 months)
+              <MonthSelect
+                label="Trend start month"
+                value={trendStart}
+                onChange={setTrendStart}
+                months={months}
+              />
+            </span>
+          }
+        >
+          <p className="mb-2 text-xs text-ink/50">
+            {monthLabel(sixMonthWindow(trendStart)[0])} – {monthLabel(sixMonthWindow(trendStart)[5])}
+          </p>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={trendData}>
@@ -273,6 +330,9 @@ export default function Analytics() {
                 <Tooltip
                   contentStyle={tooltipStyle}
                   formatter={(value) => formatCurrency(Number(value))}
+                  labelFormatter={(label, payload) =>
+                    payload?.[0]?.payload?.fullLabel ?? label
+                  }
                 />
                 <Legend wrapperStyle={{ fontFamily: 'Poppins', fontSize: 12 }} />
                 <Bar dataKey="Income" fill="#30A46C" radius={[6, 6, 0, 0]} />
@@ -313,29 +373,73 @@ export default function Analytics() {
             </h2>
             <p className="mt-1 text-xs text-ink/50">Active groups only</p>
             <div className="mt-4 space-y-3">
+              {/* You owe — expandable detail */}
               <div className="rounded-2xl bg-accent/10 p-3">
-                <p className="text-xs font-medium text-ink/60">You owe</p>
-                <p className="text-lg font-bold text-accent">{formatCurrency(totalOwed)}</p>
-                {myDebts.map((d) => (
-                  <p key={d.groupName} className="text-xs text-ink/60">
-                    {d.groupName}: {formatCurrency(d.amount)}
-                  </p>
-                ))}
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-medium text-ink/60">You owe</p>
+                    <p className="text-lg font-bold text-accent">{formatCurrency(totalOwed)}</p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-expanded={showDebtDetails}
+                    aria-label="Toggle debt details"
+                    onClick={() => setShowDebtDetails((v) => !v)}
+                    className="flex h-8 w-8 items-center justify-center rounded-full text-ink/50 transition hover:bg-white/60 hover:text-ink"
+                  >
+                    <ChevronDown
+                      size={18}
+                      className={`transition-transform ${showDebtDetails ? 'rotate-180' : ''}`}
+                    />
+                  </button>
+                </div>
+                {showDebtDetails && (
+                  <div className="mt-2 space-y-1 border-t border-accent/20 pt-2">
+                    {myDebts.length === 0 ? (
+                      <p className="text-xs text-ink/50">Nothing owed — all settled.</p>
+                    ) : (
+                      myDebts.map((d) => (
+                        <p
+                          key={d.groupName}
+                          className="flex justify-between text-xs text-ink/60"
+                        >
+                          <span>{d.groupName}</span>
+                          <span className="font-semibold">{formatCurrency(d.amount)}</span>
+                        </p>
+                      ))
+                    )}
+                  </div>
+                )}
               </div>
+
+              {/* Owed to you — shares the same expand state */}
               <div className="rounded-2xl bg-teal/30 p-3">
-                <p className="text-xs font-medium text-ink/60">Owed to you</p>
-                <p className="text-lg font-bold text-income">{formatCurrency(totalOwedToMe)}</p>
-                {owedToMe.map((d) => (
-                  <p key={d.groupName} className="text-xs text-ink/60">
-                    {d.groupName}: {formatCurrency(d.amount)}
-                  </p>
-                ))}
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-medium text-ink/60">Owed to you</p>
+                    <p className="text-lg font-bold text-income">
+                      {formatCurrency(totalOwedToMe)}
+                    </p>
+                  </div>
+                </div>
+                {showDebtDetails && (
+                  <div className="mt-2 space-y-1 border-t border-income/20 pt-2">
+                    {owedToMe.length === 0 ? (
+                      <p className="text-xs text-ink/50">Nobody owes you right now.</p>
+                    ) : (
+                      owedToMe.map((d) => (
+                        <p
+                          key={d.groupName}
+                          className="flex justify-between text-xs text-ink/60"
+                        >
+                          <span>{d.groupName}</span>
+                          <span className="font-semibold">{formatCurrency(d.amount)}</span>
+                        </p>
+                      ))
+                    )}
+                  </div>
+                )}
               </div>
-              {totalOwed === 0 && totalOwedToMe === 0 && (
-                <p className="text-xs text-ink/50">
-                  All your active groups are settled up.
-                </p>
-              )}
             </div>
           </section>
         </div>
