@@ -1,0 +1,13 @@
+[
+  { "id": 1, "name": "Food & Drinks", "icon": "utensils", "transaction_type": "expense" },
+  { "id": 2, "name": "Transport", "icon": "car", "transaction_type": "expense" },
+  { "id": 3, "name": "Groceries", "icon": "shopping-cart", "transaction_type": "expense" },
+  { "id": 4, "name": "Entertainment", "icon": "gamepad-2", "transaction_type": "expense" },
+  { "id": 5, "name": "Education", "icon": "book-open", "transaction_type": "expense" },
+  { "id": 6, "name": "Shopping", "icon": "shopping-bag", "transaction_type": "expense" },
+  { "id": 7, "name": "Bills & Utilities", "icon": "receipt", "transaction_type": "expense" },
+  { "id": 8, "name": "Health", "icon": "heart-pulse", "transaction_type": "expense" },
+  { "id": 101, "name": "Allowance", "icon": "wallet", "transaction_type": "income" },
+  { "id": 102, "name": "Part-time Job", "icon": "briefcase", "transaction_type": "income" },
+  { "id": 103, "name": "Other Income", "icon": "circle-dollar-sign", "transaction_type": "income" }
+]

@@ -1,1 +1,27 @@
+@import url('https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap');
 @import "tailwindcss";
+
+@theme {
+  --font-sans: "Poppins", ui-sans-serif, system-ui, sans-serif;
+
+  /* Brand palette — extracted from the team's design mockup */
+  --color-primary: #3E36B0;
+  --color-primary-light: #A6DEF7;
+  --color-accent: #F62088;
+  --color-teal: #B9DDDF;
+  --color-periwinkle: #D9D9FF;
+  --color-ink: #111111;
+
+  /* Semantic money colors used across transaction UIs */
+  --color-expense: #E5484D;
+  --color-income: #30A46C;
+
+  --radius-card: 1.5rem;
+  --shadow-card: 0 8px 24px rgba(17, 17, 17, 0.08);
+}
+
+body {
+  font-family: var(--font-sans);
+  color: var(--color-ink);
+  background-color: #F0F7FB;
+}

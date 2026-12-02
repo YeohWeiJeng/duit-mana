@@ -1,0 +1,32 @@
+[
+  {
+    "friend_id": "b2c3d4e5-0001-4000-8000-000000000001",
+    "full_name": "Wei Jeng",
+    "avatar_url": null,
+    "status": "accepted"
+  },
+  {
+    "friend_id": "b2c3d4e5-0001-4000-8000-000000000002",
+    "full_name": "Jason Tan",
+    "avatar_url": null,
+    "status": "accepted"
+  },
+  {
+    "friend_id": "b2c3d4e5-0001-4000-8000-000000000003",
+    "full_name": "Amirah Zulkifli",
+    "avatar_url": null,
+    "status": "accepted"
+  },
+  {
+    "friend_id": "b2c3d4e5-0001-4000-8000-000000000004",
+    "full_name": "Siti Nurhaliza",
+    "avatar_url": null,
+    "status": "pending_incoming"
+  },
+  {
+    "friend_id": "b2c3d4e5-0001-4000-8000-000000000005",
+    "full_name": "Daniel Wong",
+    "avatar_url": null,
+    "status": "pending_outgoing"
+  }
+]
