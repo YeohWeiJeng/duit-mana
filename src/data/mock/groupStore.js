@@ -77,13 +77,24 @@ function updateGroup(groupId, updater) {
   notify()
 }
 
-export function createGroup(name, description) {
+/**
+ * Creates a group. memberIds: ids of INITIAL members besides the creator
+ * (the creator is always added as owner) — demo requires at least one so
+ * a group is never a single-person group.
+ */
+export function createGroup(name, description, memberIds = []) {
   const group = {
     id: uid('grp'),
     name,
     description: description || '',
     members: [
       { user_id: MY_ID, full_name: mockProfile[0].full_name, is_owner: true, net_balance: '0.00' },
+      ...memberIds.map((id) => ({
+        user_id: id,
+        full_name: FRIEND_DIRECTORY.find((f) => f.user_id === id)?.full_name ?? '?',
+        is_owner: false,
+        net_balance: '0.00',
+      })),
     ],
     expenses: [],
     repayments: [],
@@ -92,6 +103,35 @@ export function createGroup(name, description) {
   groups = [group, ...groups]
   notify()
   return group
+}
+
+/**
+ * Demo "friend directory" — the pool of people who can be added to a
+ * group. In the real app this becomes the user's accepted friends, most
+ * recently active first; that query is owned by the social module
+ * (Jason), so the store just consumes a list of {user_id, full_name}.
+ */
+export const FRIEND_DIRECTORY = [
+  { user_id: 'b2c3d4e5-0001-4000-8000-000000000001', full_name: 'Wei Jeng' },
+  { user_id: 'b2c3d4e5-0001-4000-8000-000000000002', full_name: 'Jason Tan' },
+  { user_id: 'b2c3d4e5-0001-4000-8000-000000000003', full_name: 'Amirah Zulkifli' },
+  { user_id: 'b2c3d4e5-0001-4000-8000-000000000005', full_name: 'Daniel Wong' },
+  { user_id: 'b2c3d4e5-0001-4000-8000-000000000006', full_name: 'Nurul Aisyah' },
+  { user_id: 'b2c3d4e5-0001-4000-8000-000000000007', full_name: 'Lim Wei Ken' },
+  { user_id: 'b2c3d4e5-0001-4000-8000-000000000008', full_name: 'Priya Raman' },
+]
+
+export function addGroupMember(groupId, userId) {
+  const name = FRIEND_DIRECTORY.find((f) => f.user_id === userId)?.full_name
+  if (!name) return getGroup(groupId)
+  updateGroup(groupId, (g) => {
+    if (g.members.some((m) => m.user_id === userId)) return g
+    return {
+      ...g,
+      members: [...g.members, { user_id: userId, full_name: name, is_owner: false, net_balance: '0.00' }],
+    }
+  })
+  return getGroup(groupId)
 }
 
 /**
@@ -126,6 +166,16 @@ export function deleteGroupExpense(groupId, expenseId) {
   updateGroup(groupId, (g) => ({
     ...g,
     expenses: g.expenses.filter((e) => e.id !== expenseId),
+  }))
+  return getGroup(groupId)
+}
+
+/** Demo convenience for untoggling in the Add Members modal. A real app
+    would instead cancel a pending invite — owned by the group module. */
+export function removeGroupMember(groupId, userId) {
+  updateGroup(groupId, (g) => ({
+    ...g,
+    members: g.members.filter((m) => m.user_id !== userId),
   }))
   return getGroup(groupId)
 }

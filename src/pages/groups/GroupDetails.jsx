@@ -9,6 +9,7 @@ import { ArrowLeft, Check, Plus, Trash2 } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
 import Modal from '../../components/common/Modal'
 import ConfirmDialog from '../../components/common/ConfirmDialog'
+import MemberPicker from '../../components/common/MemberPicker'
 import Button from '../../components/common/Button'
 import { Avatar } from '../../components/common/Navbar'
 import { useFab } from '../../components/common/FabContext'
@@ -18,6 +19,8 @@ import {
   addGroupExpense,
   deleteGroupExpense,
   addRepayment,
+  addGroupMember,
+  removeGroupMember,
   MY_ID,
 } from '../../data/mock/groupStore'
 import { formatCurrency } from '../../utils/formatCurrency'
@@ -428,6 +431,46 @@ function RepaymentModal({ open, onClose, group }) {
   )
 }
 
+/* ---------------- Add member modal ---------------- */
+
+/** Lets the owner add friends to the group. Picking is instant (toggles
+    membership); the modal lists only people not already in the group. */
+function AddMemberModal({ open, onClose, group }) {
+  const [pickedIds, setPickedIds] = useState(() => new Set())
+
+  function toggle(id) {
+    setPickedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) {
+        next.delete(id)
+        removeGroupMember(group.id, id) // demo: instant remove on untoggle
+      } else {
+        next.add(id)
+        addGroupMember(group.id, id)
+      }
+      return next
+    })
+  }
+
+  return (
+    <Modal open={open} onClose={onClose} title="Add Members" maxWidth="max-w-md">
+      <MemberPicker
+        selectedIds={pickedIds}
+        onToggle={toggle}
+        // Hide people already in the group — except those picked in this
+        // session, who must stay visible so they can be untoggled.
+        excludeIds={group.members
+          .filter((m) => !pickedIds.has(m.user_id))
+          .map((m) => m.user_id)}
+        label="Add members"
+        searchLabel="Search friends to add"
+        emptyText="All your friends are already in this group."
+        hint="Tap to add — untap to undo (demo only; real invites need the backend)."
+      />
+    </Modal>
+  )
+}
+
 /* ---------------- Page ---------------- */
 
 export default function GroupDetails() {
@@ -435,6 +478,7 @@ export default function GroupDetails() {
   const group = useGroup(id)
   const [expenseModalOpen, setExpenseModalOpen] = useState(false)
   const [repayModalOpen, setRepayModalOpen] = useState(false)
+  const [memberModalOpen, setMemberModalOpen] = useState(false)
   const [deleting, setDeleting] = useState(null)
   const fab = useFab()
 
@@ -508,9 +552,15 @@ export default function GroupDetails() {
 
         {/* Members */}
         <section aria-labelledby="members-heading" className={sectionClass}>
-          <h2 id="members-heading" className={headingClass}>
-            Members ({group.members.length})
-          </h2>
+          <div className="flex items-center justify-between border-b border-primary-light/50 bg-primary-light/20 px-4 py-2">
+            <h2 id="members-heading" className="text-xs font-semibold uppercase tracking-wide text-ink/60">
+              Members ({group.members.length})
+            </h2>
+            <Button size="sm" variant="secondary" onClick={() => setMemberModalOpen(true)}>
+              <Plus size={14} />
+              Add Member
+            </Button>
+          </div>
           <ul className="divide-y divide-primary-light/40">
             {group.members.map((m) => (
               <li key={m.user_id} className="flex items-center gap-3 px-4 py-3">
@@ -670,6 +720,7 @@ export default function GroupDetails() {
           group={group}
         />
         <RepaymentModal open={repayModalOpen} onClose={() => setRepayModalOpen(false)} group={group} />
+        <AddMemberModal open={memberModalOpen} onClose={() => setMemberModalOpen(false)} group={group} />
 
         <ConfirmDialog
           open={!!deleting}

@@ -9,6 +9,7 @@ import { Link } from 'react-router-dom'
 import { ArrowRight, Plus, Users } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
 import Modal from '../../components/common/Modal'
+import MemberPicker from '../../components/common/MemberPicker'
 import Button from '../../components/common/Button'
 import { Avatar } from '../../components/common/Navbar'
 import { useFab } from '../../components/common/FabContext'
@@ -102,6 +103,7 @@ function GroupCard({ group }) {
 function CreateGroupModal({ open, onClose }) {
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
+  const [memberIds, setMemberIds] = useState(() => new Set())
   const [error, setError] = useState('')
 
   function submit(e) {
@@ -110,9 +112,14 @@ function CreateGroupModal({ open, onClose }) {
       setError('Please give the group a name.')
       return
     }
-    createGroup(name.trim(), description.trim())
+    if (memberIds.size === 0) {
+      setError('Pick at least one member — a group needs two people or more.')
+      return
+    }
+    createGroup(name.trim(), description.trim(), [...memberIds])
     setName('')
     setDescription('')
+    setMemberIds(new Set())
     setError('')
     onClose()
   }
@@ -157,10 +164,26 @@ function CreateGroupModal({ open, onClose }) {
             className={inputClass}
           />
         </div>
-        <p className="text-xs text-ink/50">
-          In this demo, groups start with only you — inviting members arrives
-          with the backend phase.
-        </p>
+
+        {/* Initial members: you are added automatically as owner */}
+        <div>
+          <p className="mb-1 text-sm font-medium text-ink/80">
+            Initial members <span className="text-ink/50">(you are added automatically)</span>
+          </p>
+          <MemberPicker
+            selectedIds={memberIds}
+            onToggle={(id) =>
+              setMemberIds((prev) => {
+                const next = new Set(prev)
+                if (next.has(id)) next.delete(id)
+                else next.add(id)
+                return next
+              })
+            }
+            searchLabel="Search friends to add to the group"
+          />
+        </div>
+
         <div className="flex gap-2 pt-1">
           <Button type="button" variant="secondary" className="flex-1" onClick={onClose}>
             Cancel
