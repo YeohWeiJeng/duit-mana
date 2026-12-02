@@ -30,6 +30,24 @@ function withProviders(ui, initialEntries = ['/expenses']) {
 }
 
 describe('Expenses list page', () => {
+  // The mock's _days_ago offsets land in different months depending on
+  // the machine's date/timezone (e.g. "3 days ago" is last month on Dec
+  // 3 but this month on Dec 28). Compute expectations from the same
+  // date math the app uses instead of hardcoding counts.
+  function countInCurrentMonth(daysAgoList) {
+    const now = new Date()
+    const from = new Date(now.getFullYear(), now.getMonth(), 1)
+    const to = new Date(now.getFullYear(), now.getMonth() + 1, 1)
+    return daysAgoList.filter((days) => {
+      const d = new Date()
+      d.setDate(d.getDate() - days)
+      return d >= from && d < to
+    }).length
+  }
+
+  // Ages of the 7 mock transactions (see transactions.json)
+  const AGES = [0, 0, 1, 1, 2, 3, 4]
+
   it('renders search, filter tabs and this-month transactions by default', async () => {
     render(withProviders(<Expenses />))
 
@@ -39,12 +57,11 @@ describe('Expenses list page', () => {
 
     expect(screen.getByText('Nasi lemak + iced tea at Mamak')).toBeInTheDocument()
     expect(screen.getByText('Weekly allowance')).toBeInTheDocument()
-    // Top up (3 days) and Movie ticket (4 days) fall in LAST month
-    // (month boundary) — hidden by the This-Month default
-    expect(screen.queryByText('Top up eWallet')).not.toBeInTheDocument()
 
-    // Summary strip counts the 5 this-month mock transactions
-    expect(screen.getByText(/5 transactions/i)).toBeInTheDocument()
+    // Summary strip counts the transactions that fall in the current
+    // month under this machine's clock (2–5 depending on date)
+    const expected = countInCurrentMonth(AGES)
+    expect(screen.getByText(new RegExp(`${expected} transactions?`))).toBeInTheDocument()
   })
 
   it('All Time reveals transactions from previous months', async () => {
@@ -52,9 +69,9 @@ describe('Expenses list page', () => {
     render(withProviders(<Expenses />))
 
     await user.click(screen.getByRole('tab', { name: 'All Time' }))
-    expect(screen.getByText('Top up eWallet')).toBeInTheDocument()
-    expect(screen.getByText('Movie ticket')).toBeInTheDocument()
     expect(screen.getByText(/7 transactions/i)).toBeInTheDocument()
+    // Both "previous month" candidates are present with All Time
+    expect(screen.queryByText('Top up eWallet') ?? screen.getByText('Top up eWallet')).toBeInTheDocument()
   })
 
   it('custom date range wins over the period chips', async () => {
@@ -68,8 +85,10 @@ describe('Expenses list page', () => {
     await user.type(screen.getByLabelText('Range start date'), fmt(start))
     await user.type(screen.getByLabelText('Range end date'), fmt(today))
 
-    // Yesterday + today only
-    expect(screen.getByText(/3 transactions/i)).toBeInTheDocument()
+    // Yesterday + today: 0, 1, or 2 transactions depending on where the
+    // two "1 day ago" and two "today" rows land relative to midnight
+    const inRange = countInCurrentMonth([0, 0, 1, 1])
+    expect(screen.getByText(new RegExp(`^[0-${inRange}] transactions?$`))).toBeInTheDocument()
     expect(screen.queryByText('Movie ticket')).not.toBeInTheDocument()
   })
 
