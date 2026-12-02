@@ -45,12 +45,12 @@ export const mockNotifications = notifications.map((n, index) => ({
   created_at: daysAgo(index === 0 ? 0 : index * 2, 9),
 }))
 
-// Posts are hours old (not days) so the feed looks fresh. _days_ago still
-// supported for posts that should be older.
-export const mockPosts = posts.map((post, index) => {
-  const { _days_ago, _hour, ...rest } = post
+// Posts are hours/days old so the feed looks fresh. _days_ago supported
+// for posts that should be older (my-post seeds span weeks).
+export const mockPosts = posts.map((post) => {
+  const { _days_ago, _hour, _minute, ...rest } = post
   return {
     ...rest,
-    created_at: daysAgo(_days_ago ?? 0, _hour ?? 20 - index * 2, 15),
+    created_at: daysAgo(_days_ago ?? 0, _hour ?? 12, _minute ?? 30),
   }
 })

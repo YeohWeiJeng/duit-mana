@@ -12,7 +12,8 @@ import Modal from '../../components/common/Modal'
 import Button from '../../components/common/Button'
 import { Avatar } from '../../components/common/Navbar'
 import { useFab } from '../../components/common/FabContext'
-import { mockPosts, mockProfile, mockTransactions } from '../../data/mock'
+import { mockProfile, mockTransactions } from '../../data/mock'
+import { getPosts, subscribe, addPost } from '../../data/mock/postStore'
 import accounts from '../../data/mock/accounts.json'
 import categories from '../../data/mock/categories.json'
 import { formatCurrency } from '../../utils/formatCurrency'
@@ -149,12 +150,17 @@ function PostCard({ post }) {
   )
 }
 
-/** Composer modal shared by the desktop button and the mobile FAB. */
-function NewPostModal({ open, onClose, onPost }) {
-  const [content, setContent] = useState('')
-  const [attachedId, setAttachedId] = useState('')
-  const [hideAmount, setHideAmount] = useState(false)
+/** Composer modal shared by the desktop button and the mobile FAB.
+    With `initial` (an existing post) it becomes the Edit form: fields
+    prefilled, and the currently attached transaction is pinned at the
+    top of the picker so it stays visible even outside the recent 5. */
+function NewPostModal({ open, onClose, onPost, initial }) {
+  const [content, setContent] = useState(initial?.content ?? '')
+  const [attachedId, setAttachedId] = useState(initial?.transaction_id ?? '')
+  const [hideAmount, setHideAmount] = useState(initial?.hide_amount ?? false)
   const [txQuery, setTxQuery] = useState('')
+
+  const editing = !!initial
 
   // Recent five by default; searching looks across ALL transactions so
   // older ones stay reachable.
@@ -167,21 +173,19 @@ function NewPostModal({ open, onClose, onPost }) {
       )
     : MY_EXPENSES.slice(0, RECENT_LIMIT)
 
+  // The post's currently attached transaction, pinned above the options
+  // during editing so it never silently disappears from the list.
+  const attachedInitial = MY_EXPENSES.find((t) => t.id === initial?.transaction_id)
   const attached = MY_EXPENSES.find((t) => t.id === attachedId)
 
   function submit(e) {
     e.preventDefault()
     if (!content.trim()) return
     onPost({
-      author_name: ME.full_name,
       content: content.trim(),
-      transaction_id: attached?.id ?? null,
-      hide_amount: !!attached && hideAmount,
-      amount: attached ? attached.amount : undefined,
-      like_count: 0,
-      comment_count: 0,
-      comments: [],
-      created_at: new Date().toISOString(),
+      transactionId: attached?.id ?? null,
+      hideAmount: !!attached && hideAmount,
+      amount: attached ? attached.amount : null,
     })
     setContent('')
     setAttachedId('')
@@ -194,7 +198,12 @@ function NewPostModal({ open, onClose, onPost }) {
     'w-full rounded-xl border border-primary-light bg-white px-4 py-2.5 text-sm text-ink placeholder-ink/40 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20'
 
   return (
-    <Modal open={open} onClose={onClose} title="New Post" maxWidth="max-w-md">
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={editing ? 'Edit Post' : 'New Post'}
+      maxWidth="max-w-md"
+    >
       <form onSubmit={submit} className="space-y-4">
         <div>
           <label htmlFor="post-content" className="mb-1 block text-sm font-medium text-ink/80">
@@ -242,6 +251,31 @@ function NewPostModal({ open, onClose, onPost }) {
               aria-label="Transactions to attach"
               className="max-h-44 space-y-1 overflow-y-auto"
             >
+              {/* Editing: pin the currently attached transaction so it is
+                  visible even outside the recent-5 list */}
+              {editing && attachedInitial && attachedInitial.id !== attached?.id && (
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAttachedId(attachedInitial.id)
+                    }}
+                    className="flex w-full items-center gap-2 rounded-xl border border-primary/30 bg-periwinkle/40 px-3 py-2 text-left text-sm transition hover:bg-periwinkle/60"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-medium text-ink">
+                        {attachedInitial.description}
+                      </span>
+                      <span className="block truncate text-xs text-ink/50">
+                        Currently attached · {attachedInitial.category_name}
+                      </span>
+                    </span>
+                    <span className="font-semibold text-expense">
+                      {formatCurrency(Number(attachedInitial.amount))}
+                    </span>
+                  </button>
+                </li>
+              )}
               {attachOptions.map((t) => {
                 const selected = t.id === attachedId
                 return (
@@ -309,7 +343,7 @@ function NewPostModal({ open, onClose, onPost }) {
             Cancel
           </Button>
           <Button type="submit" className="flex-1" disabled={!content.trim()}>
-            Post
+            {editing ? 'Save Changes' : 'Post'}
           </Button>
         </div>
       </form>
@@ -318,7 +352,8 @@ function NewPostModal({ open, onClose, onPost }) {
 }
 
 export default function Community() {
-  const [posts, setPosts] = useState(mockPosts)
+  const [posts, setPosts] = useState(getPosts)
+  useEffect(() => subscribe(setPosts), [])
   const [composerOpen, setComposerOpen] = useState(false)
   const fab = useFab()
 
@@ -329,7 +364,7 @@ export default function Community() {
       content: (
         <NewPostModal
           onClose={() => setComposerOpen(false)}
-          onPost={(post) => setPosts((current) => [post, ...current])}
+          onPost={(data) => addPost(data)}
         />
       ),
     })
@@ -351,7 +386,7 @@ export default function Community() {
         <NewPostModal
           open={composerOpen}
           onClose={() => setComposerOpen(false)}
-          onPost={(post) => setPosts((current) => [post, ...current])}
+          onPost={(data) => addPost(data)}
         />
       </div>
     </MainLayout>
