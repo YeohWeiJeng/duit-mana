@@ -276,26 +276,42 @@ export default function Expenses() {
             ))}
           </div>
 
-          {/* Custom date range — wins over the chips when complete */}
-          <div className="flex items-center gap-2 text-sm">
-            <span className="text-xs font-medium text-ink/50">Custom:</span>
-            <input
-              type="date"
-              value={rangeStart}
-              max={rangeEnd || undefined}
-              onChange={(e) => setRangeStart(e.target.value)}
-              aria-label="Range start date"
-              className="rounded-lg border border-primary-light bg-white px-2 py-1.5 text-sm text-ink outline-none focus:border-primary"
-            />
-            <span className="text-ink/40">–</span>
-            <input
-              type="date"
-              value={rangeEnd}
-              min={rangeStart || undefined}
-              onChange={(e) => setRangeEnd(e.target.value)}
-              aria-label="Range end date"
-              className="rounded-lg border border-primary-light bg-white px-2 py-1.5 text-sm text-ink outline-none focus:border-primary"
-            />
+          {/* Custom date range — wins over the chips when complete.
+              Mobile: "Custom range" label, then From row, then To row.
+              Desktop: inline. */}
+          <div className="flex flex-col gap-2 text-sm lg:flex-row lg:items-center lg:gap-2">
+            <span className="text-xs font-medium text-ink/50 lg:hidden">
+              Custom range
+            </span>
+            <div className="flex items-center gap-2">
+              <span className="hidden text-xs font-medium text-ink/50 lg:inline">
+                Custom range:
+              </span>
+              <span className="w-9 text-xs font-medium text-ink/60 lg:hidden">
+                From
+              </span>
+              <input
+                type="date"
+                value={rangeStart}
+                max={rangeEnd || undefined}
+                onChange={(e) => setRangeStart(e.target.value)}
+                aria-label="Range start date"
+                className="min-w-0 flex-1 rounded-lg border border-primary-light bg-white px-2 py-1.5 text-sm text-ink outline-none focus:border-primary lg:flex-none"
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="w-9 text-xs font-medium text-ink/60 lg:hidden">
+                To
+              </span>
+              <input
+                type="date"
+                value={rangeEnd}
+                min={rangeStart || undefined}
+                onChange={(e) => setRangeEnd(e.target.value)}
+                aria-label="Range end date"
+                className="min-w-0 flex-1 rounded-lg border border-primary-light bg-white px-2 py-1.5 text-sm text-ink outline-none focus:border-primary lg:flex-none"
+              />
+            </div>
           </div>
 
           <div className="lg:ml-auto">

@@ -128,12 +128,13 @@ function TabLink({ item: { to, label, end, Icon } }) {
       end={end}
       aria-label={label}
       className={({ isActive }) =>
-        `flex flex-1 flex-col items-center justify-center py-2.5 ${
-          isActive ? 'bg-white/15' : ''
+        `flex flex-1 flex-col items-center justify-center py-2.5 transition ${
+          isActive ? 'bg-white/15 text-white' : 'text-white/70 hover:text-white'
         }`
       }
     >
-      {/* Icon-only tab (mobile): the accessible name carries the word */}
+      {/* Icon-only tab (mobile): the accessible name carries the word;
+          currentColor drives the icon's main shape */}
       <Icon size={24} />
     </NavLink>
   )
