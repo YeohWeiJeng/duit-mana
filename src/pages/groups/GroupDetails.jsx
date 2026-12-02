@@ -5,7 +5,7 @@
  */
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { ArrowLeft, Check, Plus, Trash2 } from 'lucide-react'
+import { ArrowLeft, Check, Plus, Trash2, X } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
 import Modal from '../../components/common/Modal'
 import ConfirmDialog from '../../components/common/ConfirmDialog'
@@ -19,8 +19,9 @@ import {
   addGroupExpense,
   deleteGroupExpense,
   addRepayment,
-  addGroupMember,
-  removeGroupMember,
+  inviteMember,
+  cancelInvitation,
+  acceptInvitation,
   MY_ID,
 } from '../../data/mock/groupStore'
 import { formatCurrency } from '../../utils/formatCurrency'
@@ -71,10 +72,13 @@ function AddExpenseModal({ open, onClose, group }) {
   const [splitMode, setSplitMode] = useState('equal')
   // Custom amounts keyed by user_id (strings bound to inputs).
   const [custom, setCustom] = useState({})
-  const [participants, setParticipants] = useState(() => new Set(group.members.map((m) => m.user_id)))
+  // Only ACTIVE members can be part of a split — invited people have not
+  // joined the group yet.
+  const activeMembers = group.members.filter((m) => m.status !== 'invited')
+  const [participants, setParticipants] = useState(() => new Set(activeMembers.map((m) => m.user_id)))
   const [error, setError] = useState('')
 
-  const splitMembers = group.members.filter((m) => participants.has(m.user_id))
+  const splitMembers = activeMembers.filter((m) => participants.has(m.user_id))
 
   function equalShares() {
     const perHead = Number(amount) / splitMembers.length
@@ -97,7 +101,7 @@ function AddExpenseModal({ open, onClose, group }) {
     setPayerId(MY_ID)
     setSplitMode('equal')
     setCustom({})
-    setParticipants(new Set(group.members.map((m) => m.user_id)))
+    setParticipants(new Set(activeMembers.map((m) => m.user_id)))
     setError('')
   }
 
@@ -208,7 +212,7 @@ function AddExpenseModal({ open, onClose, group }) {
               onChange={(e) => setPayerId(e.target.value)}
               className={inputClass}
             >
-              {group.members.map((m) => (
+              {activeMembers.map((m) => (
                 <option key={m.user_id} value={m.user_id}>
                   {m.user_id === MY_ID ? 'You' : m.full_name}
                 </option>
@@ -248,7 +252,7 @@ function AddExpenseModal({ open, onClose, group }) {
         {/* Participants + per-member shares */}
         <div className="rounded-2xl border border-primary-light bg-primary-light/10 p-3">
           <ul className="space-y-2">
-            {group.members.map((m) => {
+            {activeMembers.map((m) => {
               const checked = participants.has(m.user_id)
               const share =
                 splitMode === 'equal'
@@ -326,6 +330,7 @@ function RepaymentModal({ open, onClose, group }) {
   const [toId, setToId] = useState('')
   const [amount, setAmount] = useState('')
   const [error, setError] = useState('')
+  const activeMembers = group.members.filter((m) => m.status !== 'invited')
 
   function submit(e) {
     e.preventDefault()
@@ -375,7 +380,7 @@ function RepaymentModal({ open, onClose, group }) {
               onChange={(e) => setFromId(e.target.value)}
               className={inputClass}
             >
-              {group.members.map((m) => (
+              {activeMembers.map((m) => (
                 <option key={m.user_id} value={m.user_id}>
                   {m.user_id === MY_ID ? 'You' : m.full_name}
                 </option>
@@ -393,7 +398,7 @@ function RepaymentModal({ open, onClose, group }) {
               className={inputClass}
             >
               <option value="">Choose member</option>
-              {group.members
+              {activeMembers
                 .filter((m) => m.user_id !== fromId)
                 .map((m) => (
                   <option key={m.user_id} value={m.user_id}>
@@ -431,11 +436,19 @@ function RepaymentModal({ open, onClose, group }) {
   )
 }
 
-/* ---------------- Add member modal ---------------- */
+/* ---------------- Invite members modal ---------------- */
 
-/** Lets the owner add friends to the group. Picking is instant (toggles
-    membership); the modal lists only people not already in the group. */
-function AddMemberModal({ open, onClose, group }) {
+/**
+ * Owner invites friends to the group. Tapping invites (pending until the
+ * invitee accepts); untapping cancels the pending invitation.
+ *
+ * NOTE for the group-module owner (WJ): the real implementation should
+ * send an INVITATION (notification + group_members row with status
+ * 'invited', or a dedicated group_invitations table — see
+ * planning/ARCHITECTURE_SUGGESTIONS.md item A6), never silently add a
+ * member. Acceptance happens on the invitee's side from the notification.
+ */
+function InviteModal({ open, onClose, group }) {
   const [pickedIds, setPickedIds] = useState(() => new Set())
 
   function toggle(id) {
@@ -443,29 +456,29 @@ function AddMemberModal({ open, onClose, group }) {
       const next = new Set(prev)
       if (next.has(id)) {
         next.delete(id)
-        removeGroupMember(group.id, id) // demo: instant remove on untoggle
+        cancelInvitation(group.id, id)
       } else {
         next.add(id)
-        addGroupMember(group.id, id)
+        inviteMember(group.id, id)
       }
       return next
     })
   }
 
   return (
-    <Modal open={open} onClose={onClose} title="Add Members" maxWidth="max-w-md">
+    <Modal open={open} onClose={onClose} title="Invite Members" maxWidth="max-w-md">
       <MemberPicker
         selectedIds={pickedIds}
         onToggle={toggle}
-        // Hide people already in the group — except those picked in this
+        // Hide people already invited/active — except those picked in this
         // session, who must stay visible so they can be untoggled.
         excludeIds={group.members
           .filter((m) => !pickedIds.has(m.user_id))
           .map((m) => m.user_id)}
-        label="Add members"
-        searchLabel="Search friends to add"
-        emptyText="All your friends are already in this group."
-        hint="Tap to add — untap to undo (demo only; real invites need the backend)."
+        label="Invite members"
+        searchLabel="Search friends to invite"
+        emptyText="All your friends are already invited or members."
+        hint="Tap to send an invitation — untap to cancel it (demo only)."
       />
     </Modal>
   )
@@ -554,41 +567,75 @@ export default function GroupDetails() {
         <section aria-labelledby="members-heading" className={sectionClass}>
           <div className="flex items-center justify-between border-b border-primary-light/50 bg-primary-light/20 px-4 py-2">
             <h2 id="members-heading" className="text-xs font-semibold uppercase tracking-wide text-ink/60">
-              Members ({group.members.length})
+              Members ({group.members.filter((m) => m.status !== 'invited').length})
             </h2>
             <Button size="sm" variant="secondary" onClick={() => setMemberModalOpen(true)}>
               <Plus size={14} />
-              Add Member
+              Invite
             </Button>
           </div>
           <ul className="divide-y divide-primary-light/40">
-            {group.members.map((m) => (
-              <li key={m.user_id} className="flex items-center gap-3 px-4 py-3">
-                <Avatar name={m.full_name} colorIndex={m.full_name.length % 4} />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-ink">
-                    {m.user_id === MY_ID ? 'You' : m.full_name}
-                    {m.is_owner && (
-                      <span className="ml-2 rounded-full bg-periwinkle/60 px-2 py-0.5 text-[10px] font-semibold text-ink/70">
-                        Owner
-                      </span>
-                    )}
-                  </p>
-                </div>
-                <p
-                  className={`text-sm font-semibold ${
-                    Number(m.net_balance) > 0.004
-                      ? 'text-income'
-                      : Number(m.net_balance) < -0.004
-                        ? 'text-expense'
-                        : 'text-ink/50'
-                  }`}
-                >
-                  {Number(m.net_balance) < 0 && '−'}
-                  {formatCurrency(Math.abs(Number(m.net_balance)))}
-                </p>
-              </li>
-            ))}
+            {group.members.map((m) => {
+              const invited = m.status === 'invited'
+              return (
+                <li key={m.user_id} className="flex items-center gap-3 px-4 py-3">
+                  <Avatar name={m.full_name} colorIndex={m.full_name.length % 4} />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-ink">
+                      {m.user_id === MY_ID ? 'You' : m.full_name}
+                      {m.is_owner && (
+                        <span className="ml-2 rounded-full bg-periwinkle/60 px-2 py-0.5 text-[10px] font-semibold text-ink/70">
+                          Owner
+                        </span>
+                      )}
+                      {invited && (
+                        <span className="ml-2 rounded-full bg-accent/15 px-2 py-0.5 text-[10px] font-semibold text-accent">
+                          Invited
+                        </span>
+                      )}
+                    </p>
+                  </div>
+                  {invited ? (
+                    m.user_id === MY_ID ? null : (
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {/* Demo affordance for what the invitee sees in
+                            their notifications in the real app */}
+                        <button
+                          type="button"
+                          onClick={() => acceptInvitation(group.id, m.user_id)}
+                          className="flex h-9 items-center gap-1.5 rounded-full bg-income px-3 text-xs font-semibold text-white transition hover:bg-income/90"
+                        >
+                          <Check size={14} />
+                          <span className="hidden sm:inline">Accept (as invitee)</span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Cancel invitation for ${m.full_name}`}
+                          onClick={() => cancelInvitation(group.id, m.user_id)}
+                          className="flex h-9 items-center gap-1.5 rounded-full border border-expense/40 bg-white px-3 text-xs font-semibold text-expense transition hover:bg-expense/10"
+                        >
+                          <X size={14} />
+                          <span className="hidden sm:inline">Cancel invitation</span>
+                        </button>
+                      </div>
+                    )
+                  ) : (
+                    <p
+                      className={`shrink-0 text-sm font-semibold ${
+                        Number(m.net_balance) > 0.004
+                          ? 'text-income'
+                          : Number(m.net_balance) < -0.004
+                            ? 'text-expense'
+                            : 'text-ink/50'
+                      }`}
+                    >
+                      {Number(m.net_balance) < 0 && '−'}
+                      {formatCurrency(Math.abs(Number(m.net_balance)))}
+                    </p>
+                  )}
+                </li>
+              )
+            })}
           </ul>
         </section>
 
@@ -720,7 +767,7 @@ export default function GroupDetails() {
           group={group}
         />
         <RepaymentModal open={repayModalOpen} onClose={() => setRepayModalOpen(false)} group={group} />
-        <AddMemberModal open={memberModalOpen} onClose={() => setMemberModalOpen(false)} group={group} />
+        <InviteModal open={memberModalOpen} onClose={() => setMemberModalOpen(false)} group={group} />
 
         <ConfirmDialog
           open={!!deleting}

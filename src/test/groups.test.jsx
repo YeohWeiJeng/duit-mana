@@ -52,7 +52,7 @@ describe('Groups list', () => {
     expect(screen.getByText(/pays wei jeng/i)).toBeInTheDocument()
   })
 
-  it('creates a new group with initial members through the modal', async () => {
+  it('creates a new group with invited initial members through the modal', async () => {
     const user = userEvent.setup()
     render(withProviders(<Groups />))
 
@@ -63,7 +63,7 @@ describe('Groups list', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(/give the group a name/i)
 
     await user.type(within(dialog).getByLabelText('Group name'), 'Test Trip')
-    // At least one member besides yourself is required
+    // At least one invitee besides yourself is required
     await user.click(within(dialog).getByRole('button', { name: 'Create Group' }))
     expect(screen.getByRole('alert')).toHaveTextContent(/at least one member/i)
 
@@ -149,28 +149,48 @@ describe('GroupDetails', () => {
     expect(screen.getByText('Grab ride to the restaurant')).toBeInTheDocument()
   })
 
-  it('adds a member from the members header and untoggle removes them', async () => {
+  it('invites a member, then accepts or cancels the invitation', async () => {
     const user = userEvent.setup()
     render(withProviders(<GroupDetails />, [`/groups/${GROUP_1}`]))
     await screen.findByText('Grab ride to the restaurant')
 
     expect(screen.getByText(/members \(4\)/i)).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: /add member/i }))
-    const dialog = screen.getByRole('dialog', { name: 'Add Members' })
-
-    // Group 1 already has Wei Jeng, Jason, Amirah — search finds someone new
-    await user.type(
-      within(dialog).getByLabelText('Search friends to add'),
-      'priya'
-    )
-    const picker = within(dialog).getByLabelText('Add members options')
+    // Invite Priya from the members header Invite button
+    await user.click(screen.getByRole('button', { name: /invite/i }))
+    const dialog = screen.getByRole('dialog', { name: 'Invite Members' })
+    await user.type(within(dialog).getByLabelText('Search friends to invite'), 'priya')
+    const picker = within(dialog).getByLabelText('Invite members options')
     await user.click(within(picker).getByRole('button', { name: /Priya Raman/ }))
-    expect(screen.getByText(/members \(5\)/i)).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Close dialog' }))
 
-    // Untoggle removes (demo undo)
-    await user.click(within(picker).getByRole('button', { name: /Priya Raman/ }))
+    // Invited row appears with badge and actions; active count unchanged
     expect(screen.getByText(/members \(4\)/i)).toBeInTheDocument()
+    expect(screen.getByText('Invited')).toBeInTheDocument()
+    expect(screen.getByLabelText('Cancel invitation for Priya Raman')).toBeInTheDocument()
+
+    // Accepting flips her to an active member with a balance
+    await user.click(screen.getByRole('button', { name: /accept \(as invitee\)/i }))
+    expect(screen.getByText(/members \(5\)/i)).toBeInTheDocument()
+    expect(screen.queryByText('Invited')).not.toBeInTheDocument()
+  })
+
+  it('cancels a pending invitation from the member row', async () => {
+    const user = userEvent.setup()
+    render(withProviders(<GroupDetails />, [`/groups/${GROUP_1}`]))
+    await screen.findByText('Grab ride to the restaurant')
+
+    await user.click(screen.getByRole('button', { name: /invite/i }))
+    const dialog = screen.getByRole('dialog', { name: 'Invite Members' })
+    await user.type(within(dialog).getByLabelText('Search friends to invite'), 'daniel')
+    const picker = within(dialog).getByLabelText('Invite members options')
+    await user.click(within(picker).getByRole('button', { name: /Daniel Wong/ }))
+    await user.click(within(dialog).getByRole('button', { name: 'Close dialog' }))
+
+    expect(screen.getByText('Invited')).toBeInTheDocument()
+    await user.click(screen.getByLabelText('Cancel invitation for Daniel Wong'))
+    expect(screen.queryByText('Invited')).not.toBeInTheDocument()
+    expect(screen.queryByText('Daniel Wong')).not.toBeInTheDocument()
   })
 
   it('records a repayment from the who-owes-whom panel', async () => {
