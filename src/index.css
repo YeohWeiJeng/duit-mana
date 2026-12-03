@@ -1,1 +1,64 @@
+@import url('https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap');
 @import "tailwindcss";
+
+@theme {
+  --font-sans: "Poppins", ui-sans-serif, system-ui, sans-serif;
+
+  /* Brand palette — extracted from the team's design mockup */
+  --color-primary: #3E36B0;
+  --color-primary-light: #A6DEF7;
+  --color-accent: #F62088;
+  --color-teal: #B9DDDF;
+  --color-periwinkle: #D9D9FF;
+  --color-ink: #111111;
+
+  /* Semantic money colors used across transaction UIs */
+  --color-expense: #E5484D;
+  --color-income: #30A46C;
+
+  --radius-card: 1.5rem;
+  --shadow-card: 0 8px 24px rgba(17, 17, 17, 0.08);
+
+  /* Receipt scanner sweep line (Phase 4) */
+  --animate-scan: scan 2.2s ease-in-out infinite;
+
+  @keyframes scan {
+    0%,
+    100% {
+      top: 8%;
+    }
+    50% {
+      top: 88%;
+    }
+  }
+}
+
+body {
+  font-family: var(--font-sans);
+  color: var(--color-ink);
+  background-color: #F0F7FB;
+}
+
+/* Custom scrollbar for the app's content scroll container — themed to
+   the palette, slim, and rounded (WebKit + Firefox). The page body
+   itself never scrolls; only the content column does, so the scrollbar
+   never runs under the fixed navbar or bottom bar. */
+.content-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #A6DEF7 transparent;
+}
+.content-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+.content-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.content-scroll::-webkit-scrollbar-thumb {
+  background-color: #A6DEF7;
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+.content-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: #3E36B0;
+}

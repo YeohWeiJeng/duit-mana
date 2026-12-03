@@ -1,0 +1,26 @@
+[
+  {
+    "id": "77777777-0000-4000-8000-000000000001",
+    "type": "friend_request",
+    "title": "New friend request",
+    "message": "Siti Nurhaliza wants to be your friend",
+    "is_read": false,
+    "created_at": "2026-12-01T09:00:00+08:00"
+  },
+  {
+    "id": "77777777-0000-4000-8000-000000000002",
+    "type": "group_expense",
+    "title": "New group expense",
+    "message": "Wei Jeng added 'Dinner at Restaurant Teoheng' (RM120) to Frenz Dinner Club",
+    "is_read": false,
+    "created_at": "2026-11-30T20:05:00+08:00"
+  },
+  {
+    "id": "77777777-0000-4000-8000-000000000003",
+    "type": "post_like",
+    "title": "New like",
+    "message": "Amirah Zulkifli liked your post",
+    "is_read": true,
+    "created_at": "2026-11-29T16:00:00+08:00"
+  }
+]

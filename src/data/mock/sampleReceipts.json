@@ -1,0 +1,38 @@
+[
+  {
+    "id": "sample-mamak",
+    "label": "Mamak receipt",
+    "merchant": "Restoran Nasi Kandar Pulau",
+    "total": "18.50",
+    "category_id": 1,
+    "account_id": "11111111-0000-4000-8000-000000000001",
+    "location": "Setapak, Kuala Lumpur",
+    "confidence": 94,
+    "_days_ago": 0,
+    "_hour": 13,
+    "_minute": 20,
+    "items": [
+      { "name": "Nasi kandar ayam", "price": "12.00" },
+      { "name": "Teh ais", "price": "2.50" },
+      { "name": "Roti bakar", "price": "4.00" }
+    ]
+  },
+  {
+    "id": "sample-mydin",
+    "label": "Grocery receipt",
+    "merchant": "Mydin Mart",
+    "total": "36.20",
+    "category_id": 3,
+    "account_id": "11111111-0000-4000-8000-000000000002",
+    "location": "Jalan Masjid India, Kuala Lumpur",
+    "confidence": 88,
+    "_days_ago": 1,
+    "_hour": 18,
+    "_minute": 45,
+    "items": [
+      { "name": "Milo tin 1kg", "price": "18.90" },
+      { "name": "Beras 5kg", "price": "14.50" },
+      { "name": "Telur 10 biji", "price": "2.80" }
+    ]
+  }
+]

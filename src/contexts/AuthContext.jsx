@@ -1,12 +1,29 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import { supabase } from '../lib/supabaseClient'
 
-const AuthContext = createContext(null)
+/* eslint-disable react-refresh/only-export-components -- the auth hook
+   belongs beside its provider; this file never needs HMR fast-refresh. */
 
+const AuthContext = createContext(null)
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
   const [profile, setProfile] = useState(null)
   const [loading, setLoading] = useState(true)
+
+  // Whenever the logged-in user changes, load their profile row
+  async function setSession(session) {
+    setUser(session?.user ?? null)
+    if (session?.user) {
+      const { data } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', session.user.id)
+        .single()
+      setProfile(data)
+    } else {
+      setProfile(null)
+    }
+  }
 
   useEffect(() => {
     // Check if a user is already logged in when the app loads
@@ -24,21 +41,6 @@ export function AuthProvider({ children }) {
 
     return () => subscription.unsubscribe()
   }, [])
-
-  // Whenever the logged-in user changes, load their profile row
-  async function setSession(session) {
-    setUser(session?.user ?? null)
-    if (session?.user) {
-      const { data } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', session.user.id)
-        .single()
-      setProfile(data)
-    } else {
-      setProfile(null)
-    }
-  }
 
   async function register(email, password, fullName) {
     const { data, error } = await supabase.auth.signUp({

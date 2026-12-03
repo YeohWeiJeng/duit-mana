@@ -27,3 +27,6 @@ dist-ssr
 .env.local
 .env.*.local
 .vercel
+
+# Team-internal docs not meant for the repo
+TESTING_GUIDE.md
