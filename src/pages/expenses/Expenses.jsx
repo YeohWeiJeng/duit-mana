@@ -365,7 +365,7 @@ export default function Expenses() {
         ) : groups === null ? (
           <section
             aria-label="Transactions"
-            className="overflow-hidden rounded-card border border-primary-light/60 bg-white shadow-[0_8px_24px_rgba(17,17,17,0.08)]"
+            className="overflow-hidden rounded-card border border-primary-light/60 bg-white shadow-card"
           >
             <ul aria-label="Transactions" className="divide-y divide-primary-light/40">
               {filtered.map((tx) => (
@@ -378,7 +378,7 @@ export default function Expenses() {
             <section
               key={label}
               aria-label={label}
-              className="overflow-hidden rounded-card border border-primary-light/60 bg-white shadow-[0_8px_24px_rgba(17,17,17,0.08)]"
+              className="overflow-hidden rounded-card border border-primary-light/60 bg-white shadow-card"
             >
               <h2 className="border-b border-primary-light/50 bg-primary-light/20 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-ink/60">
                 {label}

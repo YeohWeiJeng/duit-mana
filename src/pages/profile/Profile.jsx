@@ -338,7 +338,7 @@ export function PublicProfileCard({ name, memberSince }) {
   return (
     <section
       aria-label={`Profile of ${name}`}
-      className="rounded-card border border-primary-light/60 bg-white p-5 shadow-[0_8px_24px_rgba(17,17,17,0.08)]"
+      className="rounded-card border border-primary-light/60 bg-white p-5 shadow-card"
     >
       <div className="flex items-center gap-4">
         <Avatar name={name} size="lg" colorIndex={name.length % 4} />
@@ -540,7 +540,7 @@ export default function Profile() {
         {/* A. Header hero */}
         <section
           aria-label="Profile header"
-          className="overflow-hidden rounded-card bg-gradient-to-r from-primary to-primary/70 p-6 text-white shadow-[0_12px_32px_rgba(62,54,176,0.35)]"
+          className="overflow-hidden rounded-card bg-linear-to-r from-primary to-primary/70 p-6 text-white shadow-[0_12px_32px_rgba(62,54,176,0.35)]"
         >
           <div className="flex items-center gap-4">
             <Avatar name={displayName} size="lg" colorIndex={1} />
@@ -576,7 +576,7 @@ export default function Profile() {
         {/* C. My accounts */}
         <section
           aria-labelledby="accounts-heading"
-          className="overflow-hidden rounded-card border border-primary-light/60 bg-white shadow-[0_8px_24px_rgba(17,17,17,0.08)]"
+          className="overflow-hidden rounded-card border border-primary-light/60 bg-white shadow-card"
         >
           <div className="flex items-center gap-2 border-b border-primary-light/50 bg-primary-light/20 px-4 py-2">
             <Wallet size={14} className="text-ink/60" />
@@ -617,7 +617,7 @@ export default function Profile() {
         {/* D. Preferences (demo — backend phase stores these) */}
         <section
           aria-labelledby="prefs-heading"
-          className="rounded-card border border-primary-light/60 bg-white p-5 shadow-[0_8px_24px_rgba(17,17,17,0.08)]"
+          className="rounded-card border border-primary-light/60 bg-white p-5 shadow-card"
         >
           <h2 id="prefs-heading" className="text-base font-semibold text-ink">
             Preferences
@@ -655,7 +655,7 @@ export default function Profile() {
         {/* I. My Posts */}
         <section
           aria-labelledby="myposts-heading"
-          className="overflow-hidden rounded-card border border-primary-light/60 bg-white shadow-[0_8px_24px_rgba(17,17,17,0.08)]"
+          className="overflow-hidden rounded-card border border-primary-light/60 bg-white shadow-card"
         >
           <div className="border-b border-primary-light/50 bg-primary-light/20 px-4 py-2">
             <h2

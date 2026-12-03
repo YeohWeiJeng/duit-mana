@@ -117,7 +117,7 @@ function GroupCard({ group }) {
   return (
     <Link
       to={`/groups/${group.id}`}
-      className={`block rounded-card border border-primary-light/60 bg-white p-5 shadow-[0_8px_24px_rgba(17,17,17,0.08)] transition hover:border-primary hover:shadow-[0_12px_28px_rgba(62,54,176,0.15)] ${
+      className={`block rounded-card border border-primary-light/60 bg-white p-5 shadow-card transition hover:border-primary hover:shadow-[0_12px_28px_rgba(62,54,176,0.15)] ${
         closed ? 'opacity-60' : ''
       }`}
     >

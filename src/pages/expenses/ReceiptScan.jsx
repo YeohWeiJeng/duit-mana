@@ -184,7 +184,7 @@ export default function ReceiptScan() {
         {phase !== 'idle' && (
           <section
             aria-label="Receipt preview"
-            className="relative overflow-hidden rounded-card border border-primary-light/60 bg-white p-4 shadow-[0_8px_24px_rgba(17,17,17,0.08)]"
+            className="relative overflow-hidden rounded-card border border-primary-light/60 bg-white p-4 shadow-card"
           >
             <div className="flex h-56 items-center justify-center rounded-2xl bg-primary-light/20">
               {previewUrl ? (
@@ -258,7 +258,7 @@ export default function ReceiptScan() {
         {phase === 'done' && extraction && (
           <section
             aria-labelledby="extraction-heading"
-            className="rounded-card border border-primary-light/60 bg-white p-5 shadow-[0_8px_24px_rgba(17,17,17,0.08)]"
+            className="rounded-card border border-primary-light/60 bg-white p-5 shadow-card"
           >
             <div className="flex items-center justify-between">
               <h2

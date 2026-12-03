@@ -595,7 +595,7 @@ export default function GroupDetails() {
         )}
 
         {/* Your balance summary */}
-        <div className="rounded-card bg-gradient-to-r from-primary to-primary/70 p-5 text-white shadow-[0_12px_32px_rgba(62,54,176,0.35)]">
+        <div className="rounded-card bg-linear-to-r from-primary to-primary/70 p-5 text-white shadow-[0_12px_32px_rgba(62,54,176,0.35)]">
           <p className="text-sm text-white/80">Your balance in this group</p>
           <p className="mt-1 text-3xl font-bold">
             {myBalance < 0 && '−'}
@@ -713,7 +713,7 @@ export default function GroupDetails() {
                       <td className="px-3 py-3 text-center sm:px-4 sm:text-left">
                         <span className="flex flex-col items-center gap-1 sm:flex-row sm:items-center sm:gap-2">
                           <Avatar name={s.from.full_name} colorIndex={s.from.full_name.length % 4} />
-                          <span className="max-w-[6rem] truncate font-medium text-ink sm:max-w-none sm:flex-1">
+                          <span className="max-w-24 truncate font-medium text-ink sm:max-w-none sm:flex-1">
                             {s.from.user_id === MY_ID ? 'You' : s.from.full_name}
                           </span>
                         </span>
@@ -721,7 +721,7 @@ export default function GroupDetails() {
                       <td className="px-3 py-3 text-center sm:px-4 sm:text-left">
                         <span className="flex flex-col items-center gap-1 sm:flex-row sm:items-center sm:gap-2">
                           <Avatar name={s.to.full_name} colorIndex={s.to.full_name.length % 4} />
-                          <span className="max-w-[6rem] truncate font-medium text-ink sm:max-w-none sm:flex-1">
+                          <span className="max-w-24 truncate font-medium text-ink sm:max-w-none sm:flex-1">
                             {s.to.user_id === MY_ID ? 'You' : s.to.full_name}
                           </span>
                         </span>
@@ -845,7 +845,7 @@ export default function GroupDetails() {
                   .map((r) => (
                     <li
                       key={r.id}
-                      className="flex min-w-[19rem] items-center gap-2 px-4 py-3 text-sm"
+                      className="flex min-w-76 items-center gap-2 px-4 py-3 text-sm"
                     >
                       <Check size={16} className="shrink-0 text-income" />
                       <span className="min-w-0 flex-1 text-ink">
@@ -902,7 +902,7 @@ export default function GroupDetails() {
         {isOwner && (
           <section aria-label="Group lifecycle" className="pt-2">
             {isClosed ? (
-              <div className="rounded-card border border-primary-light/60 bg-white p-5 text-center shadow-[0_8px_24px_rgba(17,17,17,0.08)]">
+              <div className="rounded-card border border-primary-light/60 bg-white p-5 text-center shadow-card">
                 <p className="text-sm text-ink/60">
                   This group is closed. Its history stays available to every
                   member.
@@ -918,7 +918,7 @@ export default function GroupDetails() {
                 )
                 const canClose = unsettled.length === 0
                 return (
-                  <div className="rounded-card border border-primary-light/60 bg-white p-5 text-center shadow-[0_8px_24px_rgba(17,17,17,0.08)]">
+                  <div className="rounded-card border border-primary-light/60 bg-white p-5 text-center shadow-card">
                     <p className="text-sm text-ink/60">
                       Done with this group? Close it to make it read-only.
                     </p>

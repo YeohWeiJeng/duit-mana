@@ -88,7 +88,7 @@ function ChartCard({ title, children }) {
   return (
     <section
       aria-label={typeof title === 'string' ? title : 'Chart'}
-      className="rounded-card border border-primary-light/60 bg-white p-5 shadow-[0_8px_24px_rgba(17,17,17,0.08)]"
+      className="rounded-card border border-primary-light/60 bg-white p-5 shadow-card"
     >
       {typeof title === 'string' ? (
         <h2 className="text-base font-semibold text-ink">{title}</h2>
@@ -244,7 +244,7 @@ export default function Analytics() {
     <MainLayout title="Analytics">
       <div className="mx-auto max-w-5xl space-y-4">
         {/* Summary strip: Year→Month pickers, All Time, then Showing */}
-        <div className="rounded-card border border-primary-light/60 bg-white p-4 shadow-[0_8px_24px_rgba(17,17,17,0.08)]">
+        <div className="rounded-card border border-primary-light/60 bg-white p-4 shadow-card">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
             <YearMonthPicker
               year={year}
@@ -419,7 +419,7 @@ export default function Analytics() {
 
           <section
             aria-label="Group debts"
-            className="rounded-card border border-primary-light/60 bg-white p-5 shadow-[0_8px_24px_rgba(17,17,17,0.08)]"
+            className="rounded-card border border-primary-light/60 bg-white p-5 shadow-card"
           >
             <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
               <Users size={18} className="text-primary" />

@@ -49,7 +49,7 @@ export default function Register() {
     'w-full rounded-xl border border-primary-light bg-white px-4 py-3 text-ink placeholder-ink/40 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20'
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-primary-light/60 via-[#F0F7FB] to-periwinkle/60 px-4 py-10">
+    <div className="flex min-h-screen items-center justify-center bg-linear-to-br from-primary-light/60 via-[#F0F7FB] to-periwinkle/60 px-4 py-10">
       <div className="w-full max-w-md">
         {/* Logo / App name */}
         <div className="mb-8 text-center">
@@ -65,7 +65,7 @@ export default function Register() {
         {/* Register form */}
         <form
           onSubmit={handleSubmit}
-          className="rounded-3xl border border-white bg-white/90 p-6 shadow-[0_8px_24px_rgba(17,17,17,0.08)] backdrop-blur sm:p-8"
+          className="rounded-3xl border border-white bg-white/90 p-6 shadow-card backdrop-blur sm:p-8"
         >
           {error && (
             <div

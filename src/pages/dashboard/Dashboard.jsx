@@ -176,7 +176,7 @@ export default function Dashboard() {
         {/* Left column: hero + accounts + recent transactions */}
         <div className="space-y-6 lg:col-span-2">
           {/* Gradient hero card — "Spent Today" like the mockup's "Visits for Today" */}
-          <section className="overflow-hidden rounded-card bg-gradient-to-r from-primary to-primary/70 p-6 text-white shadow-[0_12px_32px_rgba(62,54,176,0.35)] sm:p-8">
+          <section className="overflow-hidden rounded-card bg-linear-to-r from-primary to-primary/70 p-6 text-white shadow-[0_12px_32px_rgba(62,54,176,0.35)] sm:p-8">
             <div className="flex items-start justify-between gap-4">
               <div>
                 <h2 className="text-sm font-medium text-white/80">{greeting()}, {ME.full_name}!</h2>
@@ -281,7 +281,7 @@ export default function Dashboard() {
           {/* Recent transactions */}
           <section
             aria-labelledby="recent-heading"
-            className="overflow-hidden rounded-card border border-primary-light/60 bg-white shadow-[0_8px_24px_rgba(17,17,17,0.08)]"
+            className="overflow-hidden rounded-card border border-primary-light/60 bg-white shadow-card"
           >
             <div className="flex items-center justify-between border-b border-primary-light/50 px-4 py-3">
               <h2 id="recent-heading" className="text-base font-semibold text-ink">
@@ -306,7 +306,7 @@ export default function Dashboard() {
         <div className="space-y-6">
           <section
             aria-labelledby="debts-heading"
-            className="rounded-card border border-primary-light/60 bg-white p-5 shadow-[0_8px_24px_rgba(17,17,17,0.08)]"
+            className="rounded-card border border-primary-light/60 bg-white p-5 shadow-card"
           >
             <div className="flex items-center gap-2">
               <Users size={18} className="text-primary" />
@@ -352,7 +352,7 @@ export default function Dashboard() {
 
           <section
             aria-labelledby="quick-heading"
-            className="rounded-card border border-primary-light/60 bg-white p-5 shadow-[0_8px_24px_rgba(17,17,17,0.08)]"
+            className="rounded-card border border-primary-light/60 bg-white p-5 shadow-card"
           >
             <h2 id="quick-heading" className="text-base font-semibold text-ink">
               Quick Actions
