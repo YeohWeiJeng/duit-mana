@@ -13,6 +13,34 @@ vi.mock('../lib/supabaseClient', () => ({
   },
 }))
 
+// Expenses page inside this flow loads Supabase data; stub the services.
+import accountsData from '../data/mock/accounts.json'
+import categoriesData from '../data/mock/categories.json'
+import { mockTransactions } from '../data/mock'
+const { getAccounts, getTransactions, getCategories, addTransaction } = vi.hoisted(() => ({
+  getAccounts: vi.fn(),
+  getTransactions: vi.fn(),
+  getCategories: vi.fn(),
+  addTransaction: vi.fn(),
+}))
+vi.mock('../services/accountService', async (importOriginal) => ({
+  ...(await importOriginal()),
+  getAccounts,
+}))
+vi.mock('../services/expenseService', async (importOriginal) => ({
+  ...(await importOriginal()),
+  getTransactions,
+  getCategories,
+  addTransaction,
+}))
+import { beforeEach } from 'vitest'
+beforeEach(() => {
+  getAccounts.mockResolvedValue(accountsData)
+  getTransactions.mockResolvedValue(mockTransactions)
+  getCategories.mockResolvedValue(categoriesData)
+  addTransaction.mockResolvedValue({})
+})
+
 import { AuthProvider } from '../contexts/AuthContext'
 import ReceiptScan from '../pages/expenses/ReceiptScan'
 import Expenses from '../pages/expenses/Expenses'
