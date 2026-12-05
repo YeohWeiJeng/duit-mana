@@ -65,6 +65,7 @@ function trendPercent(transactions, since, previousSince) {
 
 function greeting() {
   const hour = new Date().getHours()
+  if (hour < 5) return 'Good Night' // past midnight small hours
   if (hour < 12) return 'Good Morning'
   if (hour < 18) return 'Good Afternoon'
   return 'Good Evening'
@@ -459,7 +460,11 @@ export default function Dashboard() {
         </div>
       </div>
 
-      <AddTransactionModal open={modalOpen} onClose={() => setModalOpen(false)} />
+      <AddTransactionModal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        onSaved={fetchAll}
+      />
     </MainLayout>
   )
 }
