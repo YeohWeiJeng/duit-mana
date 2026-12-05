@@ -20,6 +20,7 @@ import {
   sendFriendRequest,
   respondToFriendRequest,
   cancelFriendRequest,
+  removeFriend,
 } from '../../services/socialService'
 
 function FriendRow({ name, subtitle, actions }) {
@@ -266,6 +267,25 @@ export default function Friends() {
     }))
   }
 
+  // Step 3: real unfriend via the remove_friend RPC; refresh on success
+  // so the list reflects the database, and surface failures inline.
+  const [removingBusy, setRemovingBusy] = useState(false)
+  async function handleRemove() {
+    if (!removing || removingBusy) return
+    setRemovingBusy(true)
+    setListError(null)
+    const { error } = await removeFriend(removing)
+    setRemovingBusy(false)
+    setRemoving(null)
+    if (error) {
+      // close the dialog and surface the failure in the page error banner
+      setListError(error)
+      return
+    }
+    setRemoving(null)
+    await refresh()
+  }
+
   const removingFriend = accepted?.find((f) => f.friend_id === removing)
 
   const sectionClass =
@@ -426,11 +446,7 @@ export default function Friends() {
           title={`Remove ${removingFriend?.full_name ?? 'friend'}?`}
           message="They will be removed from your friends list and you will no longer see each other's posts. You can send them a new friend request later."
           confirmLabel="Remove Friend"
-          onConfirm={() => {
-            // Step 3 will make this a real delete; for now visual only.
-            setAccepted((current) => current?.filter((f) => f.friend_id !== removing) ?? current)
-            setRemoving(null)
-          }}
+          onConfirm={handleRemove}
           onClose={() => setRemoving(null)}
         />
       </div>

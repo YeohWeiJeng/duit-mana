@@ -199,3 +199,17 @@ export async function cancelFriendRequest(requestId) {
   }
   return { data: data[0], error: null }
 }
+
+/**
+ * Remove a friend (unfriend). Calls the `remove_friend` RPC from
+ * migration 008: a SECURITY DEFINER function that deletes BOTH
+ * friendship rows (yours and theirs) plus leftover friend_requests
+ * between the pair, so re-requesting later works. RLS would only let
+ * us delete our own row, which is why an RPC is needed.
+ */
+export async function removeFriend(friendId) {
+  const { data, error } = await supabase.rpc('remove_friend', {
+    target_friend_id: friendId,
+  })
+  return { data, error }
+}

@@ -30,6 +30,7 @@ vi.mock('../services/socialService', async (importOriginal) => {
     sendFriendRequest: vi.fn().mockResolvedValue({ data: null, error: null }),
     respondToFriendRequest: vi.fn().mockResolvedValue({ data: {}, error: null }),
     cancelFriendRequest: vi.fn().mockResolvedValue({ data: {}, error: null }),
+    removeFriend: vi.fn().mockResolvedValue({ data: null, error: null }),
   }
 })
 
@@ -39,6 +40,7 @@ import {
   getFriendRequests,
   searchUsers,
   sendFriendRequest,
+  removeFriend,
 } from '../services/socialService'
 import { AuthProvider } from '../contexts/AuthContext'
 import { FabProvider } from '../components/common/FabContext'
@@ -234,7 +236,7 @@ describe('Friends page', () => {
     expect(screen.getByText(/my friends \(3\)/i)).toBeInTheDocument()
   })
 
-  it('removes a friend only after confirming (visual until Step 3)', async () => {
+  it('removes a friend via remove_friend RPC after confirming', async () => {
     const user = userEvent.setup()
     await renderFriendsAsUser()
 
@@ -243,10 +245,36 @@ describe('Friends page', () => {
     const dialog = screen.getByRole('alertdialog')
     expect(within(dialog).getByText(/will be removed from your friends list/i)).toBeInTheDocument()
     expect(screen.getByText(/my friends \(3\)/i)).toBeInTheDocument()
+    expect(removeFriend).not.toHaveBeenCalled()
 
+    // Confirm → RPC runs, then the page refreshes from the service
+    mockFriends.shift() // Wei Jeng (first row) removed from the "database"
     await user.click(within(dialog).getByRole('button', { name: 'Remove Friend' }))
-    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+
+    expect(removeFriend).toHaveBeenCalledWith('u-wei-jeng')
     await screen.findByText(/my friends \(2\)/i)
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
+
+  it('shows an inline error and keeps the friend when removal fails', async () => {
+    const user = userEvent.setup()
+    await renderFriendsAsUser()
+    removeFriend.mockResolvedValueOnce({
+      data: null,
+      error: { message: 'Could not remove friend right now.' },
+    })
+
+    await user.click(screen.getAllByRole('button', { name: /remove/i })[0])
+    const dialog = screen.getByRole('alertdialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Remove Friend' }))
+
+    // Error banner appears, dialog closes, friend list is untouched
+    expect(await screen.findByText(/could not remove friend right now\./i)).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    })
+    expect(screen.getByText(/my friends \(3\)/i)).toBeInTheDocument()
+    expect(screen.getByText('Wei Jeng')).toBeInTheDocument()
   })
 
   it('cancels an outgoing request', async () => {
