@@ -532,10 +532,10 @@ export default function Analytics() {
                       myDebts.map((d) => (
                         <p
                           key={d.groupName}
-                          className="flex justify-between text-xs text-ink/60"
+                          className="flex items-baseline justify-between gap-3 text-xs text-ink/60"
                         >
-                          <span>{d.groupName}</span>
-                          <span className="font-semibold">{formatCurrency(d.amount)}</span>
+                          <span className="min-w-0 flex-1 break-words">{d.groupName}</span>
+                          <span className="shrink-0 font-semibold">{formatCurrency(d.amount)}</span>
                         </p>
                       ))
                     )}
@@ -573,10 +573,10 @@ export default function Analytics() {
                       owedToMe.map((d) => (
                         <p
                           key={d.groupName}
-                          className="flex justify-between text-xs text-ink/60"
+                          className="flex items-baseline justify-between gap-3 text-xs text-ink/60"
                         >
-                          <span>{d.groupName}</span>
-                          <span className="font-semibold">{formatCurrency(d.amount)}</span>
+                          <span className="min-w-0 flex-1 break-words">{d.groupName}</span>
+                          <span className="shrink-0 font-semibold">{formatCurrency(d.amount)}</span>
                         </p>
                       ))
                     )}

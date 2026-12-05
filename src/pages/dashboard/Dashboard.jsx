@@ -406,8 +406,9 @@ export default function Dashboard() {
                 <p className="text-xs font-medium text-ink/60">You owe</p>
                 <p className="text-lg font-bold text-accent">{formatCurrency(totalOwed)}</p>
                 {myDebts.map((d) => (
-                  <p key={d.groupName} className="text-xs text-ink/60">
-                    {d.groupName}: {formatCurrency(d.amount)}
+                  <p key={d.groupName} className="flex items-baseline justify-between gap-3 text-xs text-ink/60">
+                    <span className="min-w-0 flex-1 break-words">{d.groupName}</span>
+                    <span className="shrink-0">{formatCurrency(d.amount)}</span>
                   </p>
                 ))}
               </div>
@@ -415,8 +416,9 @@ export default function Dashboard() {
                 <p className="text-xs font-medium text-ink/60">Owed to you</p>
                 <p className="text-lg font-bold text-income">{formatCurrency(totalOwedToMe)}</p>
                 {owedToMe.map((d) => (
-                  <p key={d.groupName} className="text-xs text-ink/60">
-                    {d.groupName}: {formatCurrency(d.amount)}
+                  <p key={d.groupName} className="flex items-baseline justify-between gap-3 text-xs text-ink/60">
+                    <span className="min-w-0 flex-1 break-words">{d.groupName}</span>
+                    <span className="shrink-0">{formatCurrency(d.amount)}</span>
                   </p>
                 ))}
               </div>

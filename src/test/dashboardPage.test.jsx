@@ -162,8 +162,14 @@ describe('Dashboard', () => {
     await renderDashboard()
 
     expect(screen.getByRole('heading', { name: /group debts/i })).toBeInTheDocument()
-    expect(screen.getByText('Frenz Dinner Club: ' + formatCurrency(10))).toBeInTheDocument()
-    expect(screen.getByText('FYP Group 4: ' + formatCurrency(26.5))).toBeInTheDocument()
+    // Debt rows render as name + amount in separate spans
+    const findDebtRow = (name, amount) =>
+      screen.getAllByText((_, el) =>
+        el?.tagName === 'P' &&
+        el?.textContent === `${name}${formatCurrency(amount)}`
+      )
+    expect(findDebtRow('Frenz Dinner Club', 10).length).toBeGreaterThan(0)
+    expect(findDebtRow('FYP Group 4', 26.5).length).toBeGreaterThan(0)
     expect(
       screen.getByText(/Including .* unsettled in\s*closed groups/i)
     ).toBeInTheDocument()
