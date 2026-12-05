@@ -113,13 +113,17 @@ const tooltipStyle = {
 
 /** Combined Year→Month pickers. Year selects first; month narrows it.
  *  month = null means "whole year" — offered as an explicit option so
- *  the user can always go back to the yearly view. */
+ *  the user can always go back to the yearly view. The trend picker
+ *  (startLabel set) always targets a specific month, so it has no
+ *  whole-year option. */
 function YearMonthPicker({ years, year, month, onYear, onMonth, startLabel }) {
   const yearOptions = years.map((y) => ({ value: String(y), label: String(y) }))
-  const monthOptions = [
-    { value: 'all', label: 'Whole year' },
-    ...MONTHS.map((name, index) => ({ value: String(index), label: name })),
-  ]
+  const monthOptions = startLabel
+    ? MONTHS.map((name, index) => ({ value: String(index), label: name }))
+    : [
+        { value: 'all', label: 'Whole year' },
+        ...MONTHS.map((name, index) => ({ value: String(index), label: name })),
+      ]
 
   return (
     <div className="flex items-center gap-2">
