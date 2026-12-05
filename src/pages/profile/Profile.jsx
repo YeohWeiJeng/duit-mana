@@ -30,7 +30,17 @@ import { Avatar } from '../../components/common/Navbar'
 import { useAuth } from '../../contexts/AuthContext'
 import profile from '../../data/mock/profile.json'
 import { getAccounts, updateAccount as updateAccountApi, addAccount as addAccountApi, deleteAccount as deleteAccountApi, computeBalances } from '../../services/accountService'
-import { getTransactions } from '../../services/expenseService'
+import { getTransactions, addTransaction as addTransactionApi, getCategories } from '../../services/expenseService'
+
+/** Looks up a global category id by name, scoped to the transaction type. */
+async function findCategoryId(name, transactionType) {
+  const cats = await getCategories()
+  const match = cats.find(
+    (c) => c.name === name && c.transaction_type === transactionType
+  )
+  if (!match) throw new Error(`Missing "${name}" category in the database.`)
+  return match.id
+}
 import categories from '../../data/mock/categories.json'
 import { mockTransactions as transactions } from '../../data/mock'
 import {
@@ -467,29 +477,41 @@ function AddAccountModal({ open, onClose, onSaved }) {
     Balances everywhere derive from opening_balance, so this is the
     honest way to seed a wallet (never fake income, which would distort
     analytics). */
-function EditAccountModal({ open, onClose, account, onSave }) {
+function EditAccountModal({ open, onClose, account, currentBalance, onSave }) {
   const [name, setName] = useState(account?.name ?? '')
-  const [opening, setOpening] = useState(account?.opening_balance ?? '')
+  const [targetBalance, setTargetBalance] = useState(
+    currentBalance != null ? String(currentBalance) : ''
+  )
   const [error, setError] = useState('')
+
+  // The user enters what the wallet actually holds NOW. Any difference
+  // from the tracked balance is recorded as a real adjustment transaction
+  // (income if money was added, expense if removed) so the change is
+  // visible in Expenses history and analytics — not silently swallowed
+  // by an opening-balance edit.
+  const adjustment = Number(targetBalance) - (currentBalance ?? 0)
 
   function submit(e) {
     e.preventDefault()
     setError('')
-    const value = Number(opening)
+    const target = Number(targetBalance)
     if (!name.trim()) {
       setError('Please enter the account name.')
       return
     }
-    if (Number.isNaN(value) || value < 0) {
-      setError('Opening balance must be zero or a positive number.')
+    if (Number.isNaN(target) || target < 0) {
+      setError('Current balance must be zero or a positive number.')
       return
     }
-    onSave({ name: name.trim(), openingBalance: value.toFixed(2) })
+    onSave({ name: name.trim(), adjustment })
     onClose()
   }
 
   const inputClass =
     'w-full rounded-xl border border-primary-light bg-white px-4 py-2.5 text-sm text-ink outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20'
+
+  const fmt = (v) => formatCurrency(Number(v ?? 0))
+  const diff = Number(targetBalance) - (currentBalance ?? 0)
 
   return (
     <Modal open={open} onClose={onClose} title="Edit Account" maxWidth="max-w-sm">
@@ -515,23 +537,28 @@ function EditAccountModal({ open, onClose, account, onSave }) {
           />
         </div>
         <div>
-          <label htmlFor="acct-opening" className="mb-1 block text-sm font-medium text-ink/80">
-            Opening balance (RM)
+          <label htmlFor="acct-current" className="mb-1 block text-sm font-medium text-ink/80">
+            Current balance (RM)
           </label>
           <input
-            id="acct-opening"
+            id="acct-current"
             type="number"
             min="0"
             step="0.01"
-            value={opening}
-            onChange={(e) => setOpening(e.target.value)}
-            placeholder="0.00"
+            value={targetBalance}
+            onChange={(e) => setTargetBalance(e.target.value)}
             className={inputClass}
           />
           <p className="mt-1 text-xs text-ink/50">
-            The money you already had when you started using the app. Your
-            balance = this + income − expenses. Recording it as income
-            would distort your analytics.
+            Duit Mana? thinks this account holds{' '}
+            <span className="font-semibold">{fmt(currentBalance)}</span>. Enter
+            what it <span className="font-semibold">actually</span> holds —
+            useful when you forgot to record a transaction.{' '}
+            {Number.isFinite(diff) && diff !== 0 && (
+              <span className={diff > 0 ? 'text-income' : 'text-expense'}>
+                We'll record a {diff > 0 ? 'RM ' + fmt(Math.abs(diff)).slice(2) + ' income' : 'RM ' + fmt(Math.abs(diff)).slice(2) + ' expense'} adjustment to fix this.
+              </span>
+            )}
           </p>
         </div>
         <div className="flex gap-2 pt-1">
@@ -971,11 +998,26 @@ export default function Profile() {
             open
             onClose={() => setEditingAccount(null)}
             account={editingAccount}
-            onSave={async ({ name, openingBalance }) => {
-              await updateAccountApi(editingAccount.id, {
-                name,
-                opening_balance: openingBalance,
-              })
+            currentBalance={currentBalance(editingAccount, balances)}
+            onSave={async ({ name, adjustment }) => {
+              await updateAccountApi(editingAccount.id, { name })
+              if (Math.abs(adjustment) >= 0.005) {
+                // Record the balance correction as a real transaction so it
+                // shows in Expenses history and analytics.
+                const kind =
+                  adjustment > 0
+                    ? { type: 'income', cat: 'Side Income' }
+                    : { type: 'expense', cat: 'Others' }
+                await addTransactionApi({
+                  transaction_type: kind.type,
+                  amount: Math.abs(adjustment).toFixed(2),
+                  category_id: await findCategoryId(kind.cat, kind.type),
+                  account_id: editingAccount.id,
+                  description: 'Balance adjustment (edited account)',
+                  date: new Date().toISOString().slice(0, 16),
+                  location: '',
+                })
+              }
               await reloadAccounts()
             }}
           />
