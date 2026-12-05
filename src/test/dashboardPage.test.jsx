@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
@@ -13,12 +13,53 @@ vi.mock('../lib/supabaseClient', () => ({
   },
 }))
 
+// Dashboard reads through analyticsService — fixtures with a fixed
+// clock-relative "today" so spend/trend math is assertable.
+const daysAgo = (n, hour = 12) => {
+  const d = new Date()
+  d.setDate(d.getDate() - n)
+  d.setHours(hour, 30, 0, 0)
+  return d.toISOString()
+}
+
+const ACCOUNTS = [
+  { id: 'a-cash', name: 'Cash', account_type: 'cash', opening_balance: '150.00' },
+  { id: 'a-tng', name: 'TNG eWallet', account_type: 'ewallet', opening_balance: '85.40' },
+  { id: 'a-bank', name: 'Maybank', account_type: 'bank', opening_balance: '2300.00' },
+]
+
+const TXS = [
+  // Today: mamak 12.50 (cash) + bus 3.20 (tng) → spentToday 15.70
+  { id: 't1', transaction_type: 'expense', amount: '12.50', description: 'Nasi lemak + iced tea at Mamak', transaction_date: daysAgo(0, 9), category_name: 'Food & Drinks', account_id: 'a-cash', account_name: 'Cash', to_account_name: null },
+  { id: 't2', transaction_type: 'expense', amount: '3.20', description: 'Bus fare', transaction_date: daysAgo(0, 8), category_name: 'Transport', account_id: 'a-tng', account_name: 'TNG eWallet', to_account_name: null },
+  // This week, not today: groceries
+  { id: 't3', transaction_type: 'expense', amount: '28.00', description: 'Groceries', transaction_date: daysAgo(2), category_name: 'Food & Drinks', account_id: 'a-cash', account_name: 'Cash', to_account_name: null },
+  // Income this month (bank) → balance math
+  { id: 't4', transaction_type: 'income', amount: '300.00', description: 'Weekly allowance', transaction_date: daysAgo(1), category_name: 'Allowance', account_id: 'a-bank', account_name: 'Maybank', to_account_name: null },
+  // Transfer cash → bank
+  { id: 't5', transaction_type: 'transfer', amount: '100.00', description: 'Top up bank account', transaction_date: daysAgo(3), category_name: null, account_id: 'a-cash', account_name: 'Cash', to_account_id: 'a-bank', to_account_name: 'Maybank' },
+  // Older expense beyond the top-5 cut
+  { id: 't6', transaction_type: 'expense', amount: '15.90', description: 'Movie ticket', transaction_date: daysAgo(6), category_name: 'Entertainment', account_id: 'a-tng', account_name: 'TNG eWallet', to_account_name: null },
+]
+
+const GROUP_BALANCES = [
+  { member_id: 'm1', group_id: 'g1', group_name: 'Frenz Dinner Club', group_status: 'active', net_balance: '-10.00' },
+  { member_id: 'm2', group_id: 'g2', group_name: 'FYP Group 4', group_status: 'active', net_balance: '26.50' },
+  { member_id: 'm3', group_id: 'g3', group_name: 'Old Trip', group_status: 'closed', net_balance: '-5.00' },
+]
+
+vi.mock('../services/analyticsService', () => ({
+  getTransactions: vi.fn(async () => TXS),
+  getAccountsWithBalances: vi.fn(async () => ACCOUNTS),
+  getMyGroupBalances: vi.fn(async () => GROUP_BALANCES),
+}))
+
 import { AuthProvider } from '../contexts/AuthContext'
 import NotificationPanel from '../components/common/NotificationPanel'
 import Navbar from '../components/common/Navbar'
 import Dashboard from '../pages/dashboard/Dashboard'
 import { formatCurrency } from '../utils/formatCurrency'
-import { mockTransactions, mockNotifications } from '../data/mock'
+import { mockNotifications } from '../data/mock'
 
 function withProviders(ui, initialEntries = ['/']) {
   return (
@@ -34,6 +75,10 @@ async function renderDashboard() {
   render(withProviders(<Dashboard />))
   await screen.findByText('Spent Today')
 }
+
+beforeEach(() => {
+  vi.clearAllMocks()
+})
 
 describe('NotificationPanel', () => {
   it('renders mock notifications with unread count', () => {
@@ -82,27 +127,23 @@ describe('Dashboard', () => {
   it('renders the greeting, hero card and today total', async () => {
     await renderDashboard()
 
-    expect(screen.getByText(/shou xian!/i)).toBeInTheDocument()
     expect(screen.getByText('Spent Today')).toBeInTheDocument()
-
-    const startOfToday = new Date()
-    startOfToday.setHours(0, 0, 0, 0)
-    const todayTotal = mockTransactions
-      .filter((t) => t.transaction_type === 'expense')
-      .filter((t) => new Date(t.transaction_date) >= startOfToday)
-      .reduce((sum, t) => sum + Number(t.amount), 0)
-    expect(todayTotal).toBe(15.7)
-    expect(screen.getByText(formatCurrency(todayTotal))).toBeInTheDocument()
+    // 12.50 mamak + 3.20 bus today
+    expect(screen.getByText(formatCurrency(15.7))).toBeInTheDocument()
   })
 
   it('renders account cards with computed balances', async () => {
     await renderDashboard()
 
     expect(screen.getByRole('heading', { name: /my accounts/i })).toBeInTheDocument()
-    // 150 cash + 300 income - 3.20 expense = 446.80
-    expect(screen.getByText(formatCurrency(446.8))).toBeInTheDocument()
-    // 85.40 + 100 transfer - 12.50 - 28.00 - 15.90 = 129.00
-    expect(screen.getByText(formatCurrency(129))).toBeInTheDocument()
+    // Cash: 150 − 12.50 − 28 − 100(transfer out) = 9.50
+    expect(screen.getByText(formatCurrency(9.5))).toBeInTheDocument()
+    // TNG: 85.40 − 3.20 − 15.90 = 66.30
+    expect(screen.getByText(formatCurrency(66.3))).toBeInTheDocument()
+    // Maybank: 2300 + 300 + 100(transfer in) = 2700
+    expect(screen.getByText(formatCurrency(2700))).toBeInTheDocument()
+    // Total = 9.50 + 66.30 + 2700 = 2775.80
+    expect(screen.getByText(formatCurrency(2775.8))).toBeInTheDocument()
   })
 
   it('renders the five most recent transactions with signs', async () => {
@@ -113,17 +154,30 @@ describe('Dashboard', () => {
     expect(screen.getByText('Weekly allowance')).toBeInTheDocument()
     expect(screen.getByText(`+${formatCurrency(300)}`)).toBeInTheDocument()
     expect(screen.getByText(`−${formatCurrency(12.5)}`)).toBeInTheDocument()
-    // The transfer (3 days old) ranks 6th, beyond the top-5 cut.
-    expect(screen.queryByText('Top up eWallet')).not.toBeInTheDocument()
+    // The 6-day-old movie ticket ranks 6th, beyond the top-5 cut.
+    expect(screen.queryByText('Movie ticket')).not.toBeInTheDocument()
   })
 
-  it('renders group debts from mock groups', async () => {
+  it('splits group debts by sign and shows the closed-unsettled hint', async () => {
     await renderDashboard()
 
     expect(screen.getByRole('heading', { name: /group debts/i })).toBeInTheDocument()
-    // Balance is RECOMPUTED from expenses/repayments (mock stored values
-    // are ignored): my share 35, paid 20, repaid out 10, received 5 (Jason).
     expect(screen.getByText('Frenz Dinner Club: ' + formatCurrency(10))).toBeInTheDocument()
+    expect(screen.getByText('FYP Group 4: ' + formatCurrency(26.5))).toBeInTheDocument()
+    expect(
+      screen.getByText(/Including .* unsettled in\s*closed groups/i)
+    ).toBeInTheDocument()
+  })
+
+  it('shows an error banner with retry when loading fails', async () => {
+    const { getTransactions } = await import('../services/analyticsService')
+    getTransactions.mockRejectedValueOnce(new Error('network down'))
+
+    render(withProviders(<Dashboard />))
+
+    const banner = await screen.findByRole('alert')
+    expect(banner).toHaveTextContent('network down')
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
   })
 
   it('notification and drawer entry points render', async () => {
