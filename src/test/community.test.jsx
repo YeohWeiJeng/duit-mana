@@ -32,6 +32,8 @@ vi.mock('../services/socialService', async (importOriginal) => {
     cancelFriendRequest: vi.fn().mockResolvedValue({ data: {}, error: null }),
     removeFriend: vi.fn().mockResolvedValue({ data: null, error: null }),
     getFeedPosts: vi.fn().mockResolvedValue({ data: [], error: null }),
+    getRecentTransactionsForPost: vi.fn().mockResolvedValue({ data: [], error: null }),
+    createPost: vi.fn().mockResolvedValue({ data: null, error: null }),
   }
 })
 
@@ -43,6 +45,8 @@ import {
   sendFriendRequest,
   removeFriend,
   getFeedPosts,
+  getRecentTransactionsForPost,
+  createPost,
 } from '../services/socialService'
 import { AuthProvider } from '../contexts/AuthContext'
 import { FabProvider } from '../components/common/FabContext'
@@ -77,8 +81,21 @@ async function renderFeedAsUser() {
     },
   ]
   getFeedPosts.mockImplementation(() =>
-    Promise.resolve({ data: mockFeedPosts, error: null })
+    Promise.resolve({ data: [...mockFeedPosts], error: null })
   )
+  // The composer's real transaction picker (getRecentTransactionsForPost).
+  getRecentTransactionsForPost.mockResolvedValue({
+    data: [
+      { id: 'tx-nasi', amount: '8.50', description: 'Nasi lemak', transaction_date: new Date().toISOString(), category_name: 'Food & Drinks', account_name: 'Cash' },
+      { id: 'tx-grab', amount: '15.00', description: 'Grab ride', transaction_date: new Date().toISOString(), category_name: 'Transport', account_name: 'TNG eWallet' },
+      { id: 'tx-coffee', amount: '5.50', description: 'Iced latte', transaction_date: new Date().toISOString(), category_name: 'Food & Drinks', account_name: 'Cash' },
+      { id: 'tx-book', amount: '45.00', description: 'Notebook', transaction_date: new Date().toISOString(), category_name: 'Education', account_name: 'Maybank' },
+      { id: 'tx-movie', amount: '20.00', description: 'Movie ticket', transaction_date: new Date().toISOString(), category_name: 'Entertainment', account_name: 'TNG eWallet' },
+      { id: 'tx-old', amount: '12.00', description: 'Older movie ticket', transaction_date: new Date().toISOString(), category_name: 'Entertainment', account_name: 'Cash' },
+    ],
+    error: null,
+  })
+  createPost.mockResolvedValue({ data: null, error: null })
   supabase.auth.getSession.mockResolvedValueOnce({ data: { session: { user: MOCK_USER } } })
   render(withProviders(<Community />))
   await screen.findByText(/home-cooked food/i)
@@ -197,7 +214,7 @@ describe('Community feed', () => {
     expect(within(jasonPost).getByText('Shou Xian')).toBeInTheDocument()
   })
 
-  it('creates a new post with an attached transaction via the composer', async () => {
+  it('creates a post with an attached real transaction via the composer', async () => {
     const user = userEvent.setup()
     await renderFeedAsUser()
 
@@ -205,7 +222,7 @@ describe('Community feed', () => {
     const dialog = screen.getByRole('dialog', { name: 'New Post' })
     await user.type(within(dialog).getByLabelText("What's on your mind?"), 'My first post')
 
-    // Recent-5 picker: default list is capped and shows a count hint
+    // Recent-5 picker from getRecentTransactionsForPost, capped + hint
     const list = within(dialog).getByLabelText('Transactions to attach')
     expect(within(list).getAllByRole('button')).toHaveLength(5)
     expect(within(dialog).getByText(/showing 5 most recent/i)).toBeInTheDocument()
@@ -214,11 +231,42 @@ describe('Community feed', () => {
     // Hide-amount toggle appears only once a transaction is attached
     expect(within(dialog).getByLabelText(/hide the amount/i)).toBeInTheDocument()
     await user.click(within(dialog).getByLabelText(/hide the amount/i))
+
+    // The insert lands in the fake DB before the Post click resolves, so
+    // the page's feed refresh sees the new row.
+    mockFeedPosts.unshift({
+      id: 'p-new', author_id: MOCK_USER.id, author_name: 'Shou Xian', avatar_url: null,
+      content: 'My first post', transaction_id: 'tx-nasi', hide_amount: true, amount: null,
+      like_count: 0, comment_count: 0, created_at: new Date().toISOString(),
+    })
     await user.click(within(dialog).getByRole('button', { name: 'Post' }))
 
-    expect(screen.getByText('My first post')).toBeInTheDocument()
-    // Hidden amounts: Amirah's feed post + the newly composed hidden one
-    expect(screen.getAllByText(/shared this transaction privately/i).length).toBe(2)
+    // Real insert with the right payload, then a feed refresh
+    expect(createPost).toHaveBeenCalledWith(MOCK_USER.id, {
+      content: 'My first post',
+      transactionId: 'tx-nasi',
+      hideAmount: true,
+    })
+    expect(await screen.findByText('My first post')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('keeps the composer open with an inline error when creating fails', async () => {
+    const user = userEvent.setup()
+    await renderFeedAsUser()
+    createPost.mockResolvedValueOnce({
+      data: null,
+      error: { message: 'Could not publish your post.' },
+    })
+
+    await user.click(screen.getByRole('button', { name: /write a post/i }))
+    const dialog = screen.getByRole('dialog', { name: 'New Post' })
+    await user.type(within(dialog).getByLabelText("What's on your mind?"), 'Doomed post')
+    await user.click(within(dialog).getByRole('button', { name: 'Post' }))
+
+    expect(await within(dialog).findByText(/could not publish your post\./i)).toBeInTheDocument()
+    // Nothing typed is lost; the dialog stays open
+    expect(within(dialog).getByLabelText("What's on your mind?").value).toBe('Doomed post')
   })
 
   it('searches all transactions to attach older ones', async () => {
@@ -233,14 +281,13 @@ describe('Community feed', () => {
       'movie'
     )
     const list = within(dialog).getByLabelText('Transactions to attach')
-    expect(within(list).getByRole('button', { name: /Movie ticket/ })).toBeInTheDocument()
-    expect(within(dialog).getByText(/1 matching transaction/i)).toBeInTheDocument()
+    expect(within(list).getAllByRole('button', { name: /movie ticket/i })).toHaveLength(2)
+    expect(within(dialog).getByText(/2 matching transactions/i)).toBeInTheDocument()
 
-    await user.click(within(list).getByRole('button', { name: /Movie ticket/ }))
-    expect(within(list).getByRole('button', { name: /Movie ticket/ })).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    )
+    // Selecting the older one proves the search reaches beyond recent-5
+    const older = within(list).getByRole('button', { name: /older movie ticket/i })
+    await user.click(older)
+    expect(older).toHaveAttribute('aria-pressed', 'true')
   })
 })
 

@@ -1,8 +1,7 @@
 /**
- * Community feed. The feed list is live (Supabase, Step 4): own posts
- * plus friends' posts, newest first. Post creation is still local demo
- * (Step 5 will insert into posts); likes/comments keep their local
- * behaviour until Steps 6/7.
+ * Community feed. Live (Supabase): own + friends' posts, newest first
+ * (Step 4), and real post creation with the user's actual transactions
+ * (Step 5). Likes/comments stay local until Steps 6/7.
  */
 import { useEffect, useState } from 'react'
 import { Check, Heart, Lock, MessageCircle, Search, Send, Share2 } from 'lucide-react'
@@ -12,25 +11,11 @@ import Button from '../../components/common/Button'
 import { Avatar } from '../../components/common/Navbar'
 import { useFab } from '../../components/common/FabContext'
 import { useAuth } from '../../contexts/AuthContext'
-import { getFeedPosts } from '../../services/socialService'
-import { mockProfile, mockTransactions } from '../../data/mock'
-import { addPost } from '../../data/mock/postStore'
-import accounts from '../../data/mock/accounts.json'
-import categories from '../../data/mock/categories.json'
+import { getFeedPosts, getRecentTransactionsForPost, createPost } from '../../services/socialService'
+import { mockProfile } from '../../data/mock'
 import { formatCurrency } from '../../utils/formatCurrency'
 
 const ME = mockProfile[0]
-
-/** The user's recent expenses offered for attaching to a post (demo),
-    joined with category/account display names. */
-const MY_EXPENSES = mockTransactions
-  .filter((t) => t.transaction_type === 'expense')
-  .sort((a, b) => new Date(b.transaction_date) - new Date(a.transaction_date))
-  .map((t) => ({
-    ...t,
-    category_name: categories.find((c) => c.id === t.category_id)?.name ?? 'Uncategorised',
-    account_name: accounts.find((a) => a.id === t.account_id)?.name ?? '—',
-  }))
 
 const RECENT_LIMIT = 5
 
@@ -155,13 +140,16 @@ function PostCard({ post }) {
     With `initial` (an existing post) it becomes the Edit form: fields
     prefilled, and the currently attached transaction is pinned at the
     top of the picker so it stays visible even outside the recent 5. */
-function NewPostModal({ open, onClose, onPost, initial }) {
+function NewPostModal({ open, onClose, onPost, initial, transactions }) {
   const [content, setContent] = useState(initial?.content ?? '')
   const [attachedId, setAttachedId] = useState(initial?.transaction_id ?? '')
   const [hideAmount, setHideAmount] = useState(initial?.hide_amount ?? false)
   const [txQuery, setTxQuery] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [submitError, setSubmitError] = useState(null)
 
   const editing = !!initial
+  const MY_EXPENSES = transactions ?? []
 
   // Recent five by default; searching looks across ALL transactions so
   // older ones stay reachable.
@@ -179,15 +167,21 @@ function NewPostModal({ open, onClose, onPost, initial }) {
   const attachedInitial = MY_EXPENSES.find((t) => t.id === initial?.transaction_id)
   const attached = MY_EXPENSES.find((t) => t.id === attachedId)
 
-  function submit(e) {
+  async function submit(e) {
     e.preventDefault()
-    if (!content.trim()) return
-    onPost({
+    if (!content.trim() || submitting) return
+    setSubmitting(true)
+    setSubmitError(null)
+    const { error } = await onPost({
       content: content.trim(),
       transactionId: attached?.id ?? null,
       hideAmount: !!attached && hideAmount,
-      amount: attached ? attached.amount : null,
     })
+    setSubmitting(false)
+    if (error) {
+      setSubmitError(error)
+      return // keep the form open so nothing typed is lost
+    }
     setContent('')
     setAttachedId('')
     setHideAmount(false)
@@ -206,6 +200,12 @@ function NewPostModal({ open, onClose, onPost, initial }) {
       maxWidth="max-w-md"
     >
       <form onSubmit={submit} className="space-y-4">
+        {submitError && (
+          <p role="alert" className="rounded-xl bg-expense/10 px-3 py-2 text-xs text-expense">
+            {submitError.message}
+          </p>
+        )}
+
         <div>
           <label htmlFor="post-content" className="mb-1 block text-sm font-medium text-ink/80">
             What's on your mind?
@@ -320,9 +320,11 @@ function NewPostModal({ open, onClose, onPost, initial }) {
             </ul>
 
             <p className="text-xs text-ink/50">
-              {txQuery.trim()
-                ? `${attachOptions.length} matching transaction${attachOptions.length === 1 ? '' : 's'}`
-                : `Showing ${attachOptions.length} most recent — search to find older ones`}
+              {MY_EXPENSES.length === 0
+                ? 'Record an expense first — then it can be shared here.'
+                : txQuery.trim()
+                  ? `${attachOptions.length} matching transaction${attachOptions.length === 1 ? '' : 's'}`
+                  : `Showing ${attachOptions.length} most recent — search to find older ones`}
             </p>
           </div>
         </div>
@@ -343,8 +345,8 @@ function NewPostModal({ open, onClose, onPost, initial }) {
           <Button type="button" variant="secondary" className="flex-1" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" className="flex-1" disabled={!content.trim()}>
-            {editing ? 'Save Changes' : 'Post'}
+          <Button type="submit" className="flex-1" disabled={!content.trim() || submitting}>
+            {submitting ? 'Posting…' : editing ? 'Save Changes' : 'Post'}
           </Button>
         </div>
       </form>
@@ -356,16 +358,16 @@ export default function Community() {
   const { user, profile, loading: authLoading } = useAuth()
   // Live feed: null = still loading, [] = loaded but empty.
   const [posts, setPosts] = useState(null)
-  // Posts composed in this session, kept locally on top of the live feed
-  // until Step 5 makes creation a real insert.
-  const [newPosts, setNewPosts] = useState([])
   const [feedError, setFeedError] = useState(null)
   const [composerOpen, setComposerOpen] = useState(false)
+  // The user's real expenses for the composer's attach picker.
+  const [myExpenses, setMyExpenses] = useState([])
   const fab = useFab()
 
-  // Load the feed once the session check has finished. When there is no
-  // user, posts stays null but the page shows the login hint, not a
-  // spinner, because authLoading gates the "loading" branch below.
+  // Load the feed and the composer's transaction options once the
+  // session check has finished. When there is no user, posts stays null
+  // but the page shows the login hint, not a spinner, because
+  // authLoading gates the "loading" branch below.
   useEffect(() => {
     if (authLoading || !user) return
     let cancelled = false
@@ -374,25 +376,45 @@ export default function Community() {
       if (error) setFeedError(error)
       else setPosts(data)
     })
+    getRecentTransactionsForPost(user.id).then(({ data, error }) => {
+      if (cancelled || error) return // picker just shows the empty hint
+      setMyExpenses(data)
+    })
     return () => {
       cancelled = true
     }
   }, [authLoading, user])
 
+  const refreshFeed = async () => {
+    const { data, error } = await getFeedPosts(user.id)
+    if (error) setFeedError(error)
+    else setPosts(data)
+  }
+
+  // Real post creation (Step 5): insert, then refresh the feed. The
+  // modal receives the result to keep its error + submitting states.
+  async function handleCreatePost(payload) {
+    const result = await createPost(user.id, payload)
+    if (!result.error) await refreshFeed()
+    return result
+  }
+
   // Register the New Post composer as this page's mobile FAB action.
   useEffect(() => {
+    if (!user) return
     fab?.setAction({
       label: 'New Post',
       content: (
         <NewPostModal
           onClose={() => setComposerOpen(false)}
-          onPost={(data) => addPost(data)}
+          onPost={handleCreatePost}
+          transactions={myExpenses}
         />
       ),
     })
     return () => fab?.setAction(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [user, myExpenses])
 
   const loggedIn = !authLoading && !!user
   const firstName = profile?.full_name?.split(' ')[0] ?? ME.full_name.split(' ')[0]
@@ -436,10 +458,6 @@ export default function Community() {
           </p>
         )}
 
-        {newPosts.map((post) => (
-          <PostCard key={post.id} post={post} />
-        ))}
-
         {posts?.map((post) => (
           <PostCard key={post.id} post={post} />
         ))}
@@ -447,12 +465,8 @@ export default function Community() {
         <NewPostModal
           open={composerOpen}
           onClose={() => setComposerOpen(false)}
-          onPost={(data) => {
-            // Step 5 will insert into posts; for now the new post lives
-            // only in this session's local state.
-            const post = addPost(data)
-            setNewPosts((current) => [post, ...current])
-          }}
+          onPost={handleCreatePost}
+          transactions={myExpenses}
         />
       </div>
     </MainLayout>

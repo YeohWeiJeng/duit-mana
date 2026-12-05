@@ -33,13 +33,11 @@ import { getAccounts, subscribe as subscribeAccounts, updateAccount } from '../.
 import categories from '../../data/mock/categories.json'
 import { mockTransactions as transactions } from '../../data/mock'
 import {
-  getPosts,
-  subscribe,
-  updatePost,
-  deletePost,
-  myPosts,
-  MY_ID,
-} from '../../data/mock/postStore'
+  getUserPosts,
+  getRecentTransactionsForPost,
+  updatePost as updatePostInDb,
+  deletePost as deletePostInDb,
+} from '../../services/socialService'
 import {
   getGroups,
   subscribe as subscribeGroups,
@@ -87,16 +85,8 @@ function currentBalance(account) {
 /** Edit form — the shared composer pattern with `initial` prefill. The
     currently attached transaction is pinned above the options so it
     stays visible even outside the recent 5. */
-function EditPostModal({ open, onClose, initial, onSave }) {
-  const MY_EXPENSES = transactions
-    .filter((t) => t.transaction_type === 'expense')
-    .sort((a, b) => new Date(b.transaction_date) - new Date(a.transaction_date))
-    .map((t) => ({
-      ...t,
-      category_name: categories.find((c) => c.id === t.category_id)?.name ?? 'Uncategorised',
-      account_name:
-        getAccounts().find((a) => a.id === t.account_id)?.name ?? '—',
-    }))
+function EditPostModal({ open, onClose, initial, onSave, transactions: myExpenses }) {
+  const MY_EXPENSES = myExpenses ?? []
 
   const [content, setContent] = useState(initial?.content ?? '')
   const [attachedId, setAttachedId] = useState(initial?.transaction_id ?? '')
@@ -443,9 +433,9 @@ function EditAccountModal({ open, onClose, account, onSave }) {
 }
 
 export default function Profile() {
-  const { logout } = useAuth()
+  const { user, profile: userProfile, loading: authLoading, logout } = useAuth()
   const navigate = useNavigate()
-  const [posts, setPosts] = useState(getPosts)
+  const [posts, setPosts] = useState(null) // null = loading, [] = empty
   const [groups, setGroups] = useState(getGroups)
   const [editOpen, setEditOpen] = useState(false)
   const [name, setName] = useState(ME.full_name)
@@ -453,6 +443,7 @@ export default function Profile() {
   const [displayName, setDisplayName] = useState(ME.full_name)
   const [editingPost, setEditingPost] = useState(null)
   const [deletingPost, setDeletingPost] = useState(null)
+  const [postError, setPostError] = useState(null)
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('all')
   const [sort, setSort] = useState('newest')
@@ -463,16 +454,45 @@ export default function Profile() {
   const [accounts, setAccounts] = useState(getAccounts)
   useEffect(() => subscribeAccounts(setAccounts), [])
 
-  useEffect(() => subscribe(setPosts), [])
   useEffect(() => subscribeGroups(setGroups), [])
 
-  const memberSince = new Date(ME.created_at).toLocaleDateString('en-MY', {
+  // Live My Posts (Step 5): only the logged-in user's own posts.
+  // Also loads the user's real expenses for the edit modal's picker.
+  const [myExpenses, setMyExpenses] = useState([])
+  useEffect(() => {
+    if (authLoading || !user) return
+    let cancelled = false
+    getUserPosts(user.id).then(({ data, error }) => {
+      if (cancelled) return
+      if (error) setPostError(error)
+      else setPosts(data)
+    })
+    getRecentTransactionsForPost(user.id).then(({ data, error }) => {
+      if (cancelled || error) return
+      setMyExpenses(data)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [authLoading, user])
+
+  // Use the real profile's name when available.
+  const effectiveProfile = userProfile ?? ME
+  useEffect(() => {
+    if (userProfile?.full_name) {
+      setName(userProfile.full_name)
+      setDisplayName(userProfile.full_name)
+    }
+  }, [userProfile])
+
+  const memberSince = new Date(effectiveProfile.created_at).toLocaleDateString('en-MY', {
     month: 'long',
     year: 'numeric',
   })
 
   // Stats (5 tiles — includes the user's post count)
   const totalBalance = accounts.reduce((total, a) => total + currentBalance(a), 0)
+  const myPostList = posts ?? []
   const stats = [
     { label: 'Total Balance', value: formatCurrency(totalBalance) },
     { label: 'Transactions', value: String(transactions.length) },
@@ -484,20 +504,20 @@ export default function Profile() {
       label: 'Groups',
       value: String(
         groups.filter((g) =>
-          g.members.some((m) => m.user_id === MY_ID && m.status !== 'invited')
+          g.members.some((m) => m.user_id === ME.id && m.status !== 'invited')
         ).length
       ),
     },
     {
       label: 'Posts',
-      value: String(posts.filter((p) => p.author_id === MY_ID).length),
+      value: String(myPostList.length),
     },
   ]
 
   // My posts: search → filter → sort
   const mine = useMemo(() => {
     const query = search.trim().toLowerCase()
-    return myPosts()
+    return myPostList
       .filter((p) => !query || p.content.toLowerCase().includes(query))
       .filter((p) =>
         filter === 'all'
@@ -529,9 +549,27 @@ export default function Profile() {
     setEditOpen(false)
   }
 
-  function handleSavePost(data) {
-    updatePost(editingPost.id, data)
+  // Real edit (Step 5): update in Supabase, then refresh the local list.
+  async function handleSavePost(data) {
+    const { error } = await updatePostInDb(editingPost.id, user.id, data)
+    if (error) {
+      setPostError(error)
+      setEditingPost(null)
+      return
+    }
     setEditingPost(null)
+    getUserPosts(user.id).then(({ data: fresh }) => setPosts(fresh))
+  }
+
+  // Real delete (Step 5): remove in Supabase, then refresh.
+  async function handleDeletePost() {
+    const { error } = await deletePostInDb(deletingPost, user.id)
+    setDeletingPost(null)
+    if (error) {
+      setPostError(error)
+      return
+    }
+    getUserPosts(user.id).then(({ data: fresh }) => setPosts(fresh))
   }
 
   return (
@@ -662,9 +700,15 @@ export default function Profile() {
               id="myposts-heading"
               className="text-xs font-semibold uppercase tracking-wide text-ink/60"
             >
-              My Posts ({mine.length})
+              My Posts {posts !== null && `(${mine.length})`}
             </h2>
           </div>
+
+          {postError && (
+            <p role="alert" className="border-b border-expense/20 bg-expense/5 px-4 py-2 text-sm text-expense">
+              {postError.message}
+            </p>
+          )}
 
           {/* Search + filter chips + sort */}
           <div className="space-y-2 border-b border-primary-light/40 px-4 py-3">
@@ -713,7 +757,11 @@ export default function Profile() {
           </div>
 
           {/* Paginated compact rows */}
-          {visible.length === 0 ? (
+          {posts === null ? (
+            <p className="px-4 py-8 text-center text-sm text-ink/50" aria-live="polite">
+              Loading your posts…
+            </p>
+          ) : visible.length === 0 ? (
             <p className="px-4 py-8 text-center text-sm text-ink/50">
               {search || filter !== 'all'
                 ? 'No posts match your search or filter.'
@@ -808,6 +856,7 @@ export default function Profile() {
             onClose={() => setEditingPost(null)}
             initial={editingPost}
             onSave={handleSavePost}
+            transactions={myExpenses}
           />
         )}
 
@@ -830,7 +879,7 @@ export default function Profile() {
           message="Your post — together with its likes and comments — will be removed permanently. This cannot be undone."
           confirmLabel="Delete Post"
           onConfirm={() => {
-            deletePost(deletingPost)
+            handleDeletePost()
             setDeletingPost(null)
           }}
           onClose={() => setDeletingPost(null)}

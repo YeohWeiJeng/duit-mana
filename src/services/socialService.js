@@ -291,3 +291,155 @@ export async function getFeedPosts(userId) {
 
   return { data, error: null }
 }
+
+/**
+ * Read-only helper for the post composer's transaction picker.
+ * Owned by socialService because expenseService (Member 1) is empty and
+ * reserved for another branch.
+ *
+ * Returns the user's recent expenses joined with category and account
+ * display names, shaped for the composer UI:
+ *   { id, amount, description, transaction_date, category_name, account_name }
+ */
+export async function getRecentTransactionsForPost(userId) {
+  if (!userId) return { data: null, error: { message: 'userId is required' } }
+
+  const { data: rows, error } = await supabase
+    .from('transactions')
+    .select(
+      `id, amount, description, transaction_date,
+       category:categories ( name ),
+       account:accounts!transactions_account_id_fkey ( name )`
+    )
+    .eq('user_id', userId)
+    .eq('transaction_type', 'expense')
+    .order('transaction_date', { ascending: false })
+    .limit(100)
+
+  if (error) return { data: null, error }
+
+  const data = rows.map((r) => ({
+    id: r.id,
+    amount: r.amount,
+    description: r.description ?? 'Expense',
+    transaction_date: r.transaction_date,
+    category_name: r.category?.name ?? 'Uncategorised',
+    account_name: r.account?.name ?? '—',
+  }))
+  return { data, error: null }
+}
+
+/** Map a raw posts row (with optional joined transaction) to the display
+    shape used by the feed and Profile. Privacy: never include the amount
+    when `hide_amount` is true, even for the author's own posts. */
+function toDisplayPost(r, byId) {
+  const profile = byId.get(r.author_id)
+  const tx = Array.isArray(r.transaction) ? r.transaction[0] : r.transaction
+  const showAmount = !r.hide_amount && tx?.amount != null
+  return {
+    id: r.id,
+    author_id: r.author_id,
+    author_name: profile?.full_name ?? 'Duit Mana? user',
+    avatar_url: profile?.avatar_url ?? null,
+    content: r.content,
+    transaction_id: r.transaction_id,
+    hide_amount: r.hide_amount,
+    amount: showAmount ? tx.amount : null,
+    transaction_date: showAmount ? tx.transaction_date : null,
+    like_count: r.like_count,
+    comment_count: r.comment_count,
+    created_at: r.created_at,
+  }
+}
+
+/** Shared select for feed/own-post queries (joined tx via `!left`). */
+const POST_SELECT = `id, author_id, content, transaction_id, hide_amount, like_count,
+  comment_count, created_at,
+  transaction:transactions!left ( amount, description, transaction_date )`
+
+/**
+ * Fetch ONLY the user's own posts (Profile "My Posts"). Author RLS
+ * guarantees visibility; the join keeps own-transaction amounts (owner
+ * can read own transactions).
+ */
+export async function getUserPosts(userId) {
+  if (!userId) return { data: null, error: { message: 'userId is required' } }
+
+  const { data: rows, error } = await supabase
+    .from('posts')
+    .select(POST_SELECT)
+    .eq('author_id', userId)
+    .order('created_at', { ascending: false })
+
+  if (error) return { data: null, error }
+
+  const postAuthorIds = [...new Set(rows.map((r) => r.author_id))]
+  const { data: byId, error: profileErr } = await getProfilesByIds(postAuthorIds)
+  if (profileErr) return { data: null, error: profileErr }
+
+  return { data: rows.map((r) => toDisplayPost(r, byId)), error: null }
+}
+
+/**
+ * Create a post. 006 RLS checks author_id = auth.uid() AND that the
+ * attached transaction (if any) belongs to the author.
+ * @param payload { content, transactionId, hideAmount }
+ */
+export async function createPost(userId, { content, transactionId = null, hideAmount = false }) {
+  const { data, error } = await supabase
+    .from('posts')
+    .insert({
+      author_id: userId,
+      content,
+      transaction_id: transactionId,
+      hide_amount: hideAmount,
+    })
+    .select(POST_SELECT)
+    .single()
+
+  if (error) return { data: null, error }
+  const { data: byId, error: profileErr } = await getProfilesByIds([userId])
+  if (profileErr) return { data: null, error: profileErr }
+  return { data: toDisplayPost(data, byId), error: null }
+}
+
+/**
+ * Update a post owned by `userId` (RLS: author only). Note: amount is
+ * derived from the joined transaction, never a column on posts.
+ * @param payload { content, transactionId, hideAmount }
+ */
+export async function updatePost(postId, userId, { content, transactionId, hideAmount }) {
+  const { data, error } = await supabase
+    .from('posts')
+    .update({
+      content,
+      transaction_id: transactionId ?? null,
+      hide_amount: hideAmount,
+    })
+    .eq('id', postId)
+    .eq('author_id', userId)
+    .select(POST_SELECT)
+    .single()
+
+  if (error) return { data: null, error }
+  const { data: byId, error: profileErr } = await getProfilesByIds([userId])
+  if (profileErr) return { data: null, error: profileErr }
+  return { data: toDisplayPost(data, byId), error: null }
+}
+
+/** Delete a post owned by `userId` (RLS: author only; likes and comments
+    cascade via FK on delete cascade in 006). */
+export async function deletePost(postId, userId) {
+  const { data, error } = await supabase
+    .from('posts')
+    .delete()
+    .eq('id', postId)
+    .eq('author_id', userId)
+    .select('id')
+
+  if (error) return { data: null, error }
+  if (!data || data.length === 0) {
+    return { data: null, error: { message: 'Post not found or you are not its author.' } }
+  }
+  return { data: data[0], error: null }
+}
