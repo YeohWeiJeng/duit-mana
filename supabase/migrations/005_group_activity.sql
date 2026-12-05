@@ -128,7 +128,9 @@ create policy "Members can record repayments"
   );
 
 -- ---------- balances (derived, never stored) ----------
--- net_balance = paid − owed + repaid_in − repaid_out
+-- net_balance = paid − owed − repaid_in + repaid_out
+-- (008 note: repayment signs corrected — repaying debt must reduce it,
+--  receiving a repayment must reduce your receivable. Bug found 2026-12-06.)
 -- Positive  → the group owes this member money.
 -- Negative  → this member owes the group money.
 create view public.group_member_balances as
@@ -140,8 +142,8 @@ select
   m.is_external,
   coalesce(paid.total, 0)
     - coalesce(owed.total, 0)
-    + coalesce(repaid_in.total, 0)
-    - coalesce(repaid_out.total, 0) as net_balance
+    - coalesce(repaid_in.total, 0)
+    + coalesce(repaid_out.total, 0) as net_balance
 from public.group_members m
 left join (
   select payer_member_id, sum(amount) as total
