@@ -13,6 +13,18 @@ vi.mock('../lib/supabaseClient', () => ({
   },
 }))
 
+// The live modal loads pickers through dashboardService; give the
+// prefill assertions real options to select against.
+vi.mock('../services/dashboardService', async (importOriginal) => ({
+  ...(await importOriginal()),
+  getCategories: vi.fn().mockResolvedValue([
+    { id: 1, name: 'Food & Drinks', transaction_type: 'expense' },
+  ]),
+  getAccounts: vi.fn().mockResolvedValue([
+    { id: '11111111-0000-4000-8000-000000000001', name: 'Cash', account_type: 'cash' },
+  ]),
+}))
+
 import { AuthProvider } from '../contexts/AuthContext'
 import ReceiptScan from '../pages/expenses/ReceiptScan'
 import Expenses from '../pages/expenses/Expenses'
@@ -110,8 +122,10 @@ describe('ReceiptScan page', () => {
     expect(screen.getByLabelText('Description')).toHaveValue(
       'Restoran Nasi Kandar Pulau'
     )
-    // Food & Drinks (id 1) should be the selected category
-    expect(screen.getByLabelText('Category')).toHaveValue('1')
+    // Food & Drinks (id 1) selected — wait for the picker options to
+    // arrive (they load from the service async on modal open)
+    const categorySelect = await screen.findByLabelText('Category')
+    await waitFor(() => expect(categorySelect).toHaveValue('1'))
     // The prefill is one-shot: closing and reopening starts blank
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()

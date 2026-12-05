@@ -1,13 +1,18 @@
 /**
- * Add Transaction modal — the create/edit form for personal transactions.
- * UI-only for now: on submit it logs the payload; the backend phase will
- * replace that with a Supabase insert.
+ * Add/Edit Transaction modal — the create/edit form for personal
+ * transactions. Accounts and categories load from Supabase; saving goes
+ * through dashboardService. Pass `transaction` to edit an existing row.
  */
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import Modal from './Modal'
 import Button from './Button'
-import accounts from '../../data/mock/accounts.json'
-import categories from '../../data/mock/categories.json'
+import {
+  addTransaction,
+  updateTransaction,
+  validateTransaction,
+  getCategories,
+  getAccounts,
+} from '../../services/dashboardService'
 
 const inputClass =
   'w-full rounded-xl border border-primary-light bg-white px-4 py-2.5 text-sm text-ink placeholder-ink/40 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20'
@@ -18,83 +23,100 @@ const TYPE_TABS = [
   { value: 'transfer', label: 'Transfer', active: 'bg-primary text-white' },
 ]
 
-/**
- * `initial` (optional) pre-fills the form — used by the receipt scan flow,
- * which passes the extracted receipt fields via router state.
- */
-export default function AddTransactionModal({ open, onClose, initial }) {
-  const [type, setType] = useState(initial?.transaction_type ?? 'expense')
-  const [amount, setAmount] = useState(initial?.amount ?? '')
-  const [categoryId, setCategoryId] = useState(initial?.category_id ?? '')
-  const [accountId, setAccountId] = useState(initial?.account_id ?? '')
-  const [toAccountId, setToAccountId] = useState(initial?.to_account_id ?? '')
-  const [description, setDescription] = useState(initial?.description ?? '')
-  const [date, setDate] = useState(
-    () => initial?.date ?? new Date().toISOString().slice(0, 16)
-  )
-  const [location, setLocation] = useState(initial?.location ?? '')
+function nowLocal() {
+  const d = new Date()
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset())
+  return d.toISOString().slice(0, 16)
+}
+
+function formFrom(initial) {
+  return {
+    transaction_type: initial?.transaction_type ?? 'expense',
+    amount: initial?.amount ?? '',
+    category_id: initial?.category_id ?? '',
+    account_id: initial?.account_id ?? '',
+    to_account_id: initial?.to_account_id ?? '',
+    description: initial?.description ?? '',
+    date: initial?.date ?? nowLocal(),
+    location: initial?.location ?? '',
+  }
+}
+
+export default function AddTransactionModal({ open, onClose, initial, transaction, onSaved }) {
+  const [accounts, setAccounts] = useState([])
+  const [categories, setCategories] = useState([])
+
+  // `transaction` (edit) wins over `initial` (OCR prefill). Keyed off the
+  // source object so a changed prefill re-seeds the form on next open,
+  // and lazy-initialized so a prefill present at mount fills the form.
+  const formSeed = transaction ?? initial ?? null
+  const [seedKey, setSeedKey] = useState(formSeed)
+  const [form, setForm] = useState(() => formFrom(formSeed))
   const [error, setError] = useState('')
-
-  const relevantCategories = categories.filter(
-    (c) => c.transaction_type === type
-  )
-
-  function reset() {
-    setType(initial?.transaction_type ?? 'expense')
-    setAmount(initial?.amount ?? '')
-    setCategoryId(initial?.category_id ?? '')
-    setAccountId(initial?.account_id ?? '')
-    setToAccountId(initial?.to_account_id ?? '')
-    setDescription(initial?.description ?? '')
-    setDate(initial?.date ?? new Date().toISOString().slice(0, 16))
-    setLocation(initial?.location ?? '')
+  if (formSeed !== seedKey) {
+    setSeedKey(formSeed)
+    setForm(formFrom(formSeed))
     setError('')
   }
+  const [saving, setSaving] = useState(false)
 
-  function handleSubmit(e) {
+  const editing = !!transaction
+
+  // Load pickers fresh each open so a newly added account appears
+  useEffect(() => {
+    if (!open) return
+    getAccounts()
+      .then(setAccounts)
+      .catch(() => setAccounts([]))
+    getCategories()
+      .then(setCategories)
+      .catch(() => setCategories([]))
+  }, [open])
+
+  function setField(key, value) {
+    setForm((f) => ({ ...f, [key]: value }))
+  }
+
+  const relevantCategories = useMemo(
+    () => categories.filter((c) => c.transaction_type === form.transaction_type),
+    [categories, form.transaction_type]
+  )
+
+  async function handleSubmit(e) {
     e.preventDefault()
     setError('')
 
-    const amountNumber = Number(amount)
-    if (!amount || Number.isNaN(amountNumber) || amountNumber <= 0) {
-      setError('Please enter a valid amount.')
-      return
-    }
-    if (type !== 'transfer' && !categoryId) {
-      setError('Please pick a category.')
-      return
-    }
-    if (type === 'transfer' && !accountId) {
-      setError('Please pick the account to transfer from.')
-      return
-    }
-    if (type === 'transfer' && toAccountId === accountId) {
-      setError('Transfer destination must be a different account.')
-      return
-    }
-    if (!accountId) {
-      setError('Please pick an account.')
+    const validationError = validateTransaction(form)
+    if (validationError) {
+      setError(validationError)
       return
     }
 
-    // Backend phase replaces this with a Supabase insert.
-    const payload = {
-      transaction_type: type,
-      amount: amountNumber.toFixed(2),
-      category_id: type === 'transfer' ? null : Number(categoryId),
-      account_id: accountId,
-      ...(type === 'transfer' ? { to_account_id: toAccountId } : {}),
-      description: description.trim(),
-      transaction_date: new Date(date).toISOString(),
-      location: location.trim() || null,
+    setSaving(true)
+    try {
+      if (editing) {
+        await updateTransaction(transaction.id, form)
+      } else {
+        await addTransaction(form)
+      }
+      onClose()
+      setForm(formFrom(null))
+      setSeedKey(null)
+      onSaved?.()
+    } catch (err) {
+      setError(err.message ?? 'Could not save the transaction.')
+    } finally {
+      setSaving(false)
     }
-    console.log('Transaction payload (demo):', payload)
-    onClose()
-    reset()
   }
 
   return (
-    <Modal open={open} onClose={onClose} title="Add Transaction" maxWidth="max-w-md">
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={editing ? 'Edit Transaction' : 'Add Transaction'}
+      maxWidth="max-w-md"
+    >
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && (
           <div
@@ -111,12 +133,15 @@ export default function AddTransactionModal({ open, onClose, initial }) {
             <button
               key={tab.value}
               type="button"
+              disabled={editing}
               onClick={() => {
-                setType(tab.value)
-                setCategoryId('')
+                setField('transaction_type', tab.value)
+                setField('category_id', '')
               }}
-              className={`rounded-xl px-2 py-2 text-sm font-semibold transition ${
-                type === tab.value ? tab.active : 'text-ink/60 hover:text-ink'
+              className={`rounded-xl px-2 py-2 text-sm font-semibold transition disabled:opacity-50 ${
+                form.transaction_type === tab.value
+                  ? tab.active
+                  : 'text-ink/60 hover:text-ink'
               }`}
             >
               {tab.label}
@@ -134,23 +159,23 @@ export default function AddTransactionModal({ open, onClose, initial }) {
             type="number"
             min="0"
             step="0.01"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
+            value={form.amount}
+            onChange={(e) => setField('amount', e.target.value)}
             placeholder="0.00"
             className={inputClass}
           />
         </div>
 
         {/* Category — expenses and income only */}
-        {type !== 'transfer' && (
+        {form.transaction_type !== 'transfer' && (
           <div>
             <label htmlFor="tx-category" className="mb-1 block text-sm font-medium text-ink/80">
               Category
             </label>
             <select
               id="tx-category"
-              value={categoryId}
-              onChange={(e) => setCategoryId(e.target.value)}
+              value={form.category_id}
+              onChange={(e) => setField('category_id', e.target.value)}
               className={inputClass}
             >
               <option value="">Choose a category</option>
@@ -164,7 +189,7 @@ export default function AddTransactionModal({ open, onClose, initial }) {
         )}
 
         {/* Account pickers — transfer uses from/to */}
-        {type === 'transfer' ? (
+        {form.transaction_type === 'transfer' ? (
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label htmlFor="tx-from" className="mb-1 block text-sm font-medium text-ink/80">
@@ -172,8 +197,8 @@ export default function AddTransactionModal({ open, onClose, initial }) {
               </label>
               <select
                 id="tx-from"
-                value={accountId}
-                onChange={(e) => setAccountId(e.target.value)}
+                value={form.account_id}
+                onChange={(e) => setField('account_id', e.target.value)}
                 className={inputClass}
               >
                 <option value="">From account</option>
@@ -190,8 +215,8 @@ export default function AddTransactionModal({ open, onClose, initial }) {
               </label>
               <select
                 id="tx-to"
-                value={toAccountId}
-                onChange={(e) => setToAccountId(e.target.value)}
+                value={form.to_account_id}
+                onChange={(e) => setField('to_account_id', e.target.value)}
                 className={inputClass}
               >
                 <option value="">To account</option>
@@ -210,8 +235,8 @@ export default function AddTransactionModal({ open, onClose, initial }) {
             </label>
             <select
               id="tx-account"
-              value={accountId}
-              onChange={(e) => setAccountId(e.target.value)}
+              value={form.account_id}
+              onChange={(e) => setField('account_id', e.target.value)}
               className={inputClass}
             >
               <option value="">Choose an account</option>
@@ -232,8 +257,8 @@ export default function AddTransactionModal({ open, onClose, initial }) {
           <input
             id="tx-description"
             type="text"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
+            value={form.description}
+            onChange={(e) => setField('description', e.target.value)}
             placeholder="e.g. Lunch at mamak"
             className={inputClass}
           />
@@ -248,8 +273,8 @@ export default function AddTransactionModal({ open, onClose, initial }) {
             <input
               id="tx-date"
               type="datetime-local"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
+              value={form.date}
+              onChange={(e) => setField('date', e.target.value)}
               className={inputClass}
             />
           </div>
@@ -260,33 +285,37 @@ export default function AddTransactionModal({ open, onClose, initial }) {
             <input
               id="tx-location"
               type="text"
-              value={location}
-              onChange={(e) => setLocation(e.target.value)}
+              value={form.location}
+              onChange={(e) => setField('location', e.target.value)}
               placeholder="e.g. KK Mart"
               className={inputClass}
             />
           </div>
         </div>
 
-        {/* Receipt upload (UI only in this phase) */}
-        <div>
-          <label className="mb-1 block text-sm font-medium text-ink/80" htmlFor="tx-receipt">
-            Receipt (optional)
-          </label>
-          <input
-            id="tx-receipt"
-            type="file"
-            accept="image/*"
-            className="w-full rounded-xl border border-dashed border-primary-light bg-primary-light/10 px-4 py-2.5 text-sm text-ink/60 file:mr-3 file:rounded-lg file:border-0 file:bg-primary file:px-3 file:py-1.5 file:text-sm file:font-semibold file:text-white"
-          />
-        </div>
+        {/* Receipt upload — deferred to the OCR stage */}
+        {!editing && (
+          <div>
+            <label className="mb-1 block text-sm font-medium text-ink/80" htmlFor="tx-receipt">
+              Receipt (optional)
+            </label>
+            <input
+              id="tx-receipt"
+              type="file"
+              accept="image/*"
+              disabled
+              title="Receipt upload arrives with the OCR stage"
+              className="w-full rounded-xl border border-dashed border-primary-light bg-primary-light/10 px-4 py-2.5 text-sm text-ink/40 file:mr-3 file:rounded-lg file:border-0 file:bg-primary file:px-3 file:py-1.5 file:text-sm file:font-semibold file:text-white"
+            />
+          </div>
+        )}
 
         <div className="flex gap-2 pt-1">
           <Button type="button" variant="secondary" className="flex-1" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" className="flex-1">
-            Save Transaction
+          <Button type="submit" className="flex-1" disabled={saving}>
+            {saving ? 'Saving…' : editing ? 'Save Changes' : 'Save Transaction'}
           </Button>
         </div>
       </form>

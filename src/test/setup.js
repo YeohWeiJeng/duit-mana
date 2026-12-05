@@ -23,3 +23,48 @@ Object.defineProperty(window, 'matchMedia', {
 afterEach(() => {
   cleanup()
 })
+
+// ---------------------------------------------------------------------------
+// Generic Supabase query-builder mock. The real pages call supabase.from(...)
+// chains; tests that don't care about data get empty results instead of
+// crashes. Individual tests can override with vi.mock as before.
+// ---------------------------------------------------------------------------
+function makeQueryMock() {
+  const promise = Promise.resolve({ data: [], error: null })
+  const builder = {}
+  const chain = [
+    'select', 'eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'like', 'ilike',
+    'is', 'in', 'contains', 'order', 'limit', 'range', 'single',
+    'maybeSingle', 'textSearch', 'or', 'not', 'match', 'returns',
+  ]
+  for (const method of chain) {
+    builder[method] = vi.fn(() => builder)
+  }
+  builder.then = promise.then.bind(promise)
+  builder.catch = promise.catch.bind(promise)
+  builder.finally = promise.finally.bind(promise)
+  return builder
+}
+
+vi.mock('../lib/supabaseClient', () => {
+  return {
+    supabase: {
+      auth: {
+        getSession: vi.fn().mockResolvedValue({ data: { session: null } }),
+        onAuthStateChange: vi.fn(() => ({
+          data: { subscription: { unsubscribe: vi.fn() } },
+        })),
+        signOut: vi.fn().mockResolvedValue({ error: null }),
+        signInWithPassword: vi.fn(),
+        signUp: vi.fn(),
+      },
+      from: vi.fn(() => makeQueryMock()),
+      storage: {
+        from: vi.fn(() => ({
+          upload: vi.fn().mockResolvedValue({ data: {}, error: null }),
+          getPublicUrl: vi.fn(() => ({ data: { publicUrl: '' } })),
+        })),
+      },
+    },
+  }
+})
