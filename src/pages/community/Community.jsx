@@ -1,9 +1,8 @@
 /**
- * Community feed — demo-only social module. A composer at the top adds a
- * post to a local (in-memory) list; posts support like toggling, expanding
- * the comment list, and commenting. Amounts are hidden for posts flagged
- * hide_amount. The backend phase swaps the local state for Supabase reads
- * and inserts.
+ * Community feed. The feed list is live (Supabase, Step 4): own posts
+ * plus friends' posts, newest first. Post creation is still local demo
+ * (Step 5 will insert into posts); likes/comments keep their local
+ * behaviour until Steps 6/7.
  */
 import { useEffect, useState } from 'react'
 import { Check, Heart, Lock, MessageCircle, Search, Send, Share2 } from 'lucide-react'
@@ -12,8 +11,10 @@ import Modal from '../../components/common/Modal'
 import Button from '../../components/common/Button'
 import { Avatar } from '../../components/common/Navbar'
 import { useFab } from '../../components/common/FabContext'
+import { useAuth } from '../../contexts/AuthContext'
+import { getFeedPosts } from '../../services/socialService'
 import { mockProfile, mockTransactions } from '../../data/mock'
-import { getPosts, subscribe, addPost } from '../../data/mock/postStore'
+import { addPost } from '../../data/mock/postStore'
 import accounts from '../../data/mock/accounts.json'
 import categories from '../../data/mock/categories.json'
 import { formatCurrency } from '../../utils/formatCurrency'
@@ -352,10 +353,31 @@ function NewPostModal({ open, onClose, onPost, initial }) {
 }
 
 export default function Community() {
-  const [posts, setPosts] = useState(getPosts)
-  useEffect(() => subscribe(setPosts), [])
+  const { user, profile, loading: authLoading } = useAuth()
+  // Live feed: null = still loading, [] = loaded but empty.
+  const [posts, setPosts] = useState(null)
+  // Posts composed in this session, kept locally on top of the live feed
+  // until Step 5 makes creation a real insert.
+  const [newPosts, setNewPosts] = useState([])
+  const [feedError, setFeedError] = useState(null)
   const [composerOpen, setComposerOpen] = useState(false)
   const fab = useFab()
+
+  // Load the feed once the session check has finished. When there is no
+  // user, posts stays null but the page shows the login hint, not a
+  // spinner, because authLoading gates the "loading" branch below.
+  useEffect(() => {
+    if (authLoading || !user) return
+    let cancelled = false
+    getFeedPosts(user.id).then(({ data, error }) => {
+      if (cancelled) return
+      if (error) setFeedError(error)
+      else setPosts(data)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [authLoading, user])
 
   // Register the New Post composer as this page's mobile FAB action.
   useEffect(() => {
@@ -372,21 +394,65 @@ export default function Community() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  const loggedIn = !authLoading && !!user
+  const firstName = profile?.full_name?.split(' ')[0] ?? ME.full_name.split(' ')[0]
+
   return (
     <MainLayout title="Community">
       <div className="mx-auto max-w-2xl space-y-4">
-        <Button className="hidden w-full md:inline-flex" onClick={() => setComposerOpen(true)}>
-          What's on your mind, {ME.full_name.split(' ')[0]}? — write a post
+        <Button
+          className="hidden w-full md:inline-flex"
+          onClick={() => setComposerOpen(true)}
+          disabled={!loggedIn}
+        >
+          What's on your mind, {firstName}? — write a post
         </Button>
 
-        {posts.map((post) => (
+        {!loggedIn && (
+          <p className="rounded-card border border-primary-light/60 bg-white px-4 py-8 text-center text-sm text-ink/50">
+            Please log in to see your community feed.
+          </p>
+        )}
+
+        {loggedIn && feedError && (
+          <div
+            role="alert"
+            className="rounded-card border border-expense/40 bg-expense/5 px-4 py-3 text-sm text-expense"
+          >
+            Could not load your feed. Check your connection and refresh the page.
+            <p className="mt-1 text-xs text-ink/50">{feedError.message}</p>
+          </div>
+        )}
+
+        {loggedIn && !feedError && posts === null && (
+          <p className="rounded-card border border-primary-light/60 bg-white px-4 py-8 text-center text-sm text-ink/50" aria-live="polite">
+            Loading your feed…
+          </p>
+        )}
+
+        {loggedIn && !feedError && posts !== null && posts.length === 0 && (
+          <p className="rounded-card border border-primary-light/60 bg-white px-4 py-8 text-center text-sm text-ink/50">
+            No posts yet — share the first one with your friends!
+          </p>
+        )}
+
+        {newPosts.map((post) => (
+          <PostCard key={post.id} post={post} />
+        ))}
+
+        {posts?.map((post) => (
           <PostCard key={post.id} post={post} />
         ))}
 
         <NewPostModal
           open={composerOpen}
           onClose={() => setComposerOpen(false)}
-          onPost={(data) => addPost(data)}
+          onPost={(data) => {
+            // Step 5 will insert into posts; for now the new post lives
+            // only in this session's local state.
+            const post = addPost(data)
+            setNewPosts((current) => [post, ...current])
+          }}
         />
       </div>
     </MainLayout>

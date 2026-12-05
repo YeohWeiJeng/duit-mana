@@ -213,3 +213,81 @@ export async function removeFriend(friendId) {
   })
   return { data, error }
 }
+
+/**
+ * Fetch the social feed for `userId`: own posts + friends' posts,
+ * newest first, enriched with author profile and (when RLS allows it)
+ * the linked transaction.
+ *
+ * RLS findings that shape this query:
+ * - posts: readable by the author and their friends (006).
+ * - transactions: OWNER-ONLY (002, `auth.uid() = user_id`). A friend's
+ *   linked transaction row is filtered out, so `amount` comes back
+ *   null for friends even when `hide_amount` is false. We use a `!left`
+ *   (left) join so those posts stay in the feed instead of vanishing.
+ * - hide_amount: the amount is deliberately dropped from the returned
+ *   display object so no client code can accidentally show it.
+ *
+ * @returns rows shaped like the old mock posts:
+ *   { id, author_id, author_name, avatar_url, content, transaction_id,
+ *     hide_amount, amount|null, like_count, comment_count, created_at }
+ */
+export async function getFeedPosts(userId) {
+  if (!userId) return { data: null, error: { message: 'userId is required' } }
+
+  // Step 1: the feed audience = the user + their friends. PostgREST's
+  // `.in.(...)` filter takes literal UUID lists (subqueries are not
+  // supported there), so we fetch the friend ids first.
+  const { data: friendRows, error: friendErr } = await supabase
+    .from('friends')
+    .select('friend_id')
+    .eq('user_id', userId)
+  if (friendErr) return { data: null, error: friendErr }
+
+  const authorIds = [userId, ...friendRows.map((r) => r.friend_id)]
+
+  // Step 2: posts by those authors, newest first. `!left` keeps posts
+  // whose linked transaction is filtered away by RLS (friends') instead
+  // of dropping them from the feed.
+  const { data: rows, error } = await supabase
+    .from('posts')
+    .select(
+      `id, author_id, content, transaction_id, hide_amount, like_count,
+       comment_count, created_at,
+       transaction:transactions!left ( amount, description, transaction_date )`
+    )
+    .in('author_id', authorIds)
+    .order('created_at', { ascending: false })
+    .limit(50)
+
+  if (error) return { data: null, error }
+
+  // Two-step profile lookup (no FK from posts to profiles).
+  const postAuthorIds = [...new Set(rows.map((r) => r.author_id))]
+  const { data: byId, error: profileErr } = await getProfilesByIds(postAuthorIds)
+  if (profileErr) return { data: null, error: profileErr }
+
+  const data = rows.map((r) => {
+    const profile = byId.get(r.author_id)
+    const tx = Array.isArray(r.transaction) ? r.transaction[0] : r.transaction
+    // Privacy: never include the amount on the display object when the
+    // author hid it — regardless of what the join returned.
+    const showAmount = !r.hide_amount && tx?.amount != null
+    return {
+      id: r.id,
+      author_id: r.author_id,
+      author_name: profile?.full_name ?? 'Duit Mana? user',
+      avatar_url: profile?.avatar_url ?? null,
+      content: r.content,
+      transaction_id: r.transaction_id,
+      hide_amount: r.hide_amount,
+      amount: showAmount ? tx.amount : null,
+      transaction_date: showAmount ? tx.transaction_date : null,
+      like_count: r.like_count,
+      comment_count: r.comment_count,
+      created_at: r.created_at,
+    }
+  })
+
+  return { data, error: null }
+}

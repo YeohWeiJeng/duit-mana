@@ -31,6 +31,7 @@ vi.mock('../services/socialService', async (importOriginal) => {
     respondToFriendRequest: vi.fn().mockResolvedValue({ data: {}, error: null }),
     cancelFriendRequest: vi.fn().mockResolvedValue({ data: {}, error: null }),
     removeFriend: vi.fn().mockResolvedValue({ data: null, error: null }),
+    getFeedPosts: vi.fn().mockResolvedValue({ data: [], error: null }),
   }
 })
 
@@ -41,6 +42,7 @@ import {
   searchUsers,
   sendFriendRequest,
   removeFriend,
+  getFeedPosts,
 } from '../services/socialService'
 import { AuthProvider } from '../contexts/AuthContext'
 import { FabProvider } from '../components/common/FabContext'
@@ -48,6 +50,39 @@ import Community from '../pages/community/Community'
 import Friends from '../pages/community/Friends'
 
 const MOCK_USER = { id: '11111111-2222-3333-4444-555555555555', email: 'tester@duit.mana' }
+
+// Feed rows shaped like getFeedPosts' display objects (Step 4). Wei Jeng
+// and Jason belong to the feed; Jason has a visible amount, Amirah hides it.
+let mockFeedPosts = []
+
+async function renderFeedAsUser() {
+  mockFeedPosts = [
+    {
+      id: 'p-1', author_id: 'u-wei-jeng', author_name: 'Wei Jeng', avatar_url: null,
+      content: 'Survived the whole week on home-cooked food. Wallet says thank you!',
+      transaction_id: null, hide_amount: false, amount: null,
+      like_count: 12, comment_count: 3, created_at: new Date().toISOString(),
+    },
+    {
+      id: 'p-2', author_id: 'u-jason-tan', author_name: 'Jason Tan', avatar_url: null,
+      content: 'Dinner at Teoheng with the group. Simple but nice.',
+      transaction_id: 't-1', hide_amount: false, amount: '28.00',
+      like_count: 8, comment_count: 2, created_at: new Date().toISOString(),
+    },
+    {
+      id: 'p-3', author_id: 'u-amirah', author_name: 'Amirah Zulkifli', avatar_url: null,
+      content: 'Finally bought the textbooks. Expensive but necessary!',
+      transaction_id: 't-2', hide_amount: true, amount: null, // service never returns it
+      like_count: 15, comment_count: 4, created_at: new Date().toISOString(),
+    },
+  ]
+  getFeedPosts.mockImplementation(() =>
+    Promise.resolve({ data: mockFeedPosts, error: null })
+  )
+  supabase.auth.getSession.mockResolvedValueOnce({ data: { session: { user: MOCK_USER } } })
+  render(withProviders(<Community />))
+  await screen.findByText(/home-cooked food/i)
+}
 
 // Fake in-memory data the mocked service functions return; tests mutate
 // this then trigger the page's own refresh path.
@@ -97,26 +132,46 @@ function withProviders(ui, initialEntries = ['/']) {
 }
 
 describe('Community feed', () => {
-  it('renders all mock posts with authors and like counts', () => {
+  it('shows the logged-out hint instead of a stuck loading state', () => {
     render(withProviders(<Community />))
+
+    expect(screen.getByText(/please log in/i)).toBeInTheDocument()
+    expect(screen.queryByText(/loading your feed/i)).not.toBeInTheDocument()
+  })
+
+  it('shows an inline error when the feed fails to load', async () => {
+    supabase.auth.getSession.mockResolvedValueOnce({ data: { session: { user: MOCK_USER } } })
+    getFeedPosts.mockResolvedValueOnce({
+      data: null,
+      error: { message: 'Network request failed' },
+    })
+    render(withProviders(<Community />))
+
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.getByText(/could not load your feed/i)).toBeInTheDocument()
+  })
+
+  it('renders the feed posts with authors and like counts', async () => {
+    await renderFeedAsUser()
 
     expect(screen.getByText('Wei Jeng')).toBeInTheDocument()
     expect(screen.getByText('Jason Tan')).toBeInTheDocument()
     expect(screen.getByText('Amirah Zulkifli')).toBeInTheDocument()
     expect(screen.getByText(/home-cooked food/i)).toBeInTheDocument()
+    expect(getFeedPosts).toHaveBeenCalledWith(MOCK_USER.id)
   })
 
-  it('hides the amount on privacy-flagged posts but shows others', () => {
-    render(withProviders(<Community />))
+  it('hides the amount on privacy-flagged posts but shows others', async () => {
+    await renderFeedAsUser()
 
     // Jason's post shows its amount; Amirah's hides it despite having one
     expect(screen.getByText(/RM 28\.00/)).toBeInTheDocument()
     expect(screen.getAllByText(/shared this transaction privately/i).length).toBeGreaterThan(0)
   })
 
-  it('toggles a like and updates the count', async () => {
+  it('toggles a like and updates the count (local until Step 6)', async () => {
     const user = userEvent.setup()
-    render(withProviders(<Community />))
+    await renderFeedAsUser()
 
     const weiJengPost = screen.getByLabelText('Post by Wei Jeng')
     const likeButton = within(weiJengPost).getByRole('button', { name: /12/ })
@@ -127,9 +182,9 @@ describe('Community feed', () => {
     expect(within(weiJengPost).getByRole('button', { name: /13/ })).toBeInTheDocument()
   })
 
-  it('opens the comment section and adds a comment', async () => {
+  it('opens the comment section and adds a comment (local until Step 7)', async () => {
     const user = userEvent.setup()
-    render(withProviders(<Community />))
+    await renderFeedAsUser()
 
     const jasonPost = screen.getByLabelText('Post by Jason Tan')
     await user.click(within(jasonPost).getByRole('button', { name: /2/ }))
@@ -144,7 +199,7 @@ describe('Community feed', () => {
 
   it('creates a new post with an attached transaction via the composer', async () => {
     const user = userEvent.setup()
-    render(withProviders(<Community />))
+    await renderFeedAsUser()
 
     await user.click(screen.getByRole('button', { name: /write a post/i }))
     const dialog = screen.getByRole('dialog', { name: 'New Post' })
@@ -162,14 +217,13 @@ describe('Community feed', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Post' }))
 
     expect(screen.getByText('My first post')).toBeInTheDocument()
-    // Hidden amount → privacy note (Amirah's mock post has one too)
-    // Hidden amounts: Amirah + my TNG top-up seed + the new one
-    expect(screen.getAllByText(/shared this transaction privately/i).length).toBe(3)
+    // Hidden amounts: Amirah's feed post + the newly composed hidden one
+    expect(screen.getAllByText(/shared this transaction privately/i).length).toBe(2)
   })
 
   it('searches all transactions to attach older ones', async () => {
     const user = userEvent.setup()
-    render(withProviders(<Community />))
+    await renderFeedAsUser()
 
     await user.click(screen.getByRole('button', { name: /write a post/i }))
     const dialog = screen.getByRole('dialog', { name: 'New Post' })
