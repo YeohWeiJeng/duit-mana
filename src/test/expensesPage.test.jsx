@@ -13,6 +13,23 @@ vi.mock('../lib/supabaseClient', () => ({
   },
 }))
 
+// The live modal loads pickers through dashboardService; mock the async
+// fetchers/writers with stable fixtures but keep the real validation
+// logic (writes would hit supabase.auth, absent from the mock client).
+vi.mock('../services/dashboardService', async (importOriginal) => ({
+  ...(await importOriginal()),
+  getCategories: vi.fn().mockResolvedValue([
+    { id: 1, name: 'Food & Drinks', transaction_type: 'expense' },
+    { id: 9, name: 'Allowance', transaction_type: 'income' },
+  ]),
+  getAccounts: vi.fn().mockResolvedValue([
+    { id: '11111111-0000-4000-8000-000000000001', name: 'Cash', account_type: 'cash' },
+    { id: '11111111-0000-4000-8000-000000000002', name: 'TNG eWallet', account_type: 'ewallet' },
+    { id: '11111111-0000-4000-8000-000000000003', name: 'Maybank Savings', account_type: 'bank' },
+  ]),
+  addTransaction: vi.fn().mockResolvedValue({ id: 'seeded-tx' }),
+}))
+
 import { AuthProvider } from '../contexts/AuthContext'
 import { FabProvider } from '../components/common/FabContext'
 import Expenses from '../pages/expenses/Expenses'

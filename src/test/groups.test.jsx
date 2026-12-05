@@ -319,16 +319,15 @@ describe('GroupDetails', () => {
 })
 
 describe('Dashboard group debts', () => {
-  it('computes debts from active groups and ignores invitations', async () => {
+  it('renders group debts from the analytics service, not the mock store', async () => {
+    // Dashboard no longer reads groupStore: it fetches the balances view
+    // through analyticsService (mocked here with an empty result). The
+    // debt UI must render with zeros and never show mock store groups.
     render(withProviders(<Dashboard />, ['/']))
 
     expect(await screen.findByText('Spent Today')).toBeInTheDocument()
-    // Frenz Dinner Club appears with SOME balance (recomputed from the
-    // store; earlier tests in this file may have mutated it); the invited
-    // Badminton Kaki group must not appear at all.
-    expect(
-      screen.getAllByText((_, el) => el?.textContent?.startsWith('Frenz Dinner Club: RM')).length
-    ).toBeGreaterThan(0)
+    expect(screen.getByRole('heading', { name: /group debts/i })).toBeInTheDocument()
+    expect(screen.queryByText(/Frenz Dinner Club/)).not.toBeInTheDocument()
     expect(screen.queryByText(/Badminton Kaki/)).not.toBeInTheDocument()
   })
 })

@@ -29,5 +29,5 @@ dist-ssr
 .vercel
 
 # Team-internal docs not meant for the repo
-planning/*
+planning/
 TESTING_GUIDE.md
