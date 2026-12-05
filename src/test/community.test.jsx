@@ -34,6 +34,7 @@ vi.mock('../services/socialService', async (importOriginal) => {
     getFeedPosts: vi.fn().mockResolvedValue({ data: [], error: null }),
     getRecentTransactionsForPost: vi.fn().mockResolvedValue({ data: [], error: null }),
     createPost: vi.fn().mockResolvedValue({ data: null, error: null }),
+    togglePostLike: vi.fn().mockResolvedValue({ data: true, error: null }),
   }
 })
 
@@ -47,6 +48,7 @@ import {
   getFeedPosts,
   getRecentTransactionsForPost,
   createPost,
+  togglePostLike,
 } from '../services/socialService'
 import { AuthProvider } from '../contexts/AuthContext'
 import { FabProvider } from '../components/common/FabContext'
@@ -71,7 +73,7 @@ async function renderFeedAsUser() {
       id: 'p-2', author_id: 'u-jason-tan', author_name: 'Jason Tan', avatar_url: null,
       content: 'Dinner at Teoheng with the group. Simple but nice.',
       transaction_id: 't-1', hide_amount: false, amount: '28.00',
-      like_count: 8, comment_count: 2, created_at: new Date().toISOString(),
+      like_count: 8, liked: true, comment_count: 2, created_at: new Date().toISOString(),
     },
     {
       id: 'p-3', author_id: 'u-amirah', author_name: 'Amirah Zulkifli', avatar_url: null,
@@ -96,6 +98,7 @@ async function renderFeedAsUser() {
     error: null,
   })
   createPost.mockResolvedValue({ data: null, error: null })
+  togglePostLike.mockResolvedValue({ data: true, error: null })
   supabase.auth.getSession.mockResolvedValueOnce({ data: { session: { user: MOCK_USER } } })
   render(withProviders(<Community />))
   await screen.findByText(/home-cooked food/i)
@@ -186,17 +189,74 @@ describe('Community feed', () => {
     expect(screen.getAllByText(/shared this transaction privately/i).length).toBeGreaterThan(0)
   })
 
-  it('toggles a like and updates the count (local until Step 6)', async () => {
+  it('renders the initial liked state from getFeedPosts', async () => {
+    await renderFeedAsUser()
+
+    // Jason's post is seeded as already liked by me
+    const jasonPost = screen.getByLabelText('Post by Jason Tan')
+    expect(within(jasonPost).getByRole('button', { name: /unlike post/i })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    // Wei Jeng's is not
+    const weiJengPost = screen.getByLabelText('Post by Wei Jeng')
+    expect(within(weiJengPost).getByRole('button', { name: /like post/i })).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    )
+  })
+
+  it('liking a post calls the service and persists the toggled state', async () => {
     const user = userEvent.setup()
     await renderFeedAsUser()
 
     const weiJengPost = screen.getByLabelText('Post by Wei Jeng')
-    const likeButton = within(weiJengPost).getByRole('button', { name: /12/ })
+    const likeButton = within(weiJengPost).getByRole('button', { name: /like post/i })
     expect(likeButton).toHaveAttribute('aria-pressed', 'false')
 
     await user.click(likeButton)
-    expect(likeButton).toHaveAttribute('aria-pressed', 'true')
-    expect(within(weiJengPost).getByRole('button', { name: /13/ })).toBeInTheDocument()
+    expect(togglePostLike).toHaveBeenCalledWith('p-1', MOCK_USER.id, false)
+    // Optimistic + persisted: pressed state and count 12 → 13
+    const unlikeButton = within(weiJengPost).getByRole('button', { name: /unlike post/i })
+    expect(unlikeButton).toHaveAttribute('aria-pressed', 'true')
+    expect(unlikeButton.textContent).toContain('13')
+  })
+
+  it('unliking a post calls the service and decrements', async () => {
+    const user = userEvent.setup()
+    await renderFeedAsUser()
+
+    const jasonPost = screen.getByLabelText('Post by Jason Tan')
+    const unlikeButton = within(jasonPost).getByRole('button', { name: /unlike post/i })
+    expect(unlikeButton.textContent).toContain('8')
+
+    await user.click(unlikeButton)
+    expect(togglePostLike).toHaveBeenCalledWith('p-2', MOCK_USER.id, true)
+    // Count 8 → 7 and the button flips to "Like post"
+    const likeButton = await within(jasonPost).findByRole('button', { name: /like post/i })
+    expect(likeButton.textContent).toContain('7')
+  })
+
+  it('rolls back the optimistic like and shows an error when the service fails', async () => {
+    const user = userEvent.setup()
+    await renderFeedAsUser()
+    togglePostLike.mockResolvedValueOnce({
+      data: null,
+      error: { message: 'Could not save your like.' },
+    })
+
+    const weiJengPost = screen.getByLabelText('Post by Wei Jeng')
+    const likeButton = within(weiJengPost).getByRole('button', { name: /like post/i })
+
+    await user.click(likeButton)
+
+    // Rolled back: not liked, count back to 12, error visible in the card
+    await waitFor(() => {
+      const rolledBack = within(weiJengPost).getByRole('button', { name: /like post/i })
+      expect(rolledBack).toHaveAttribute('aria-pressed', 'false')
+      expect(rolledBack.textContent).toContain('12')
+    })
+    expect(within(weiJengPost).getByText(/could not save your like\./i)).toBeInTheDocument()
   })
 
   it('opens the comment section and adds a comment (local until Step 7)', async () => {

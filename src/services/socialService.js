@@ -267,6 +267,13 @@ export async function getFeedPosts(userId) {
   const { data: byId, error: profileErr } = await getProfilesByIds(postAuthorIds)
   if (profileErr) return { data: null, error: profileErr }
 
+  // Which of these posts has the user already liked?
+  const { data: likedIds, error: likeErr } = await getLikedPostIds(
+    userId,
+    rows.map((r) => r.id)
+  )
+  if (likeErr) return { data: null, error: likeErr }
+
   const data = rows.map((r) => {
     const profile = byId.get(r.author_id)
     const tx = Array.isArray(r.transaction) ? r.transaction[0] : r.transaction
@@ -284,12 +291,48 @@ export async function getFeedPosts(userId) {
       amount: showAmount ? tx.amount : null,
       transaction_date: showAmount ? tx.transaction_date : null,
       like_count: r.like_count,
+      liked: likedIds.has(r.id),
       comment_count: r.comment_count,
       created_at: r.created_at,
     }
   })
 
   return { data, error: null }
+}
+
+/**
+ * Toggle the user's like on a post. `like_count` on posts is maintained
+ * by the 006 triggers — we never touch it from JavaScript.
+ *
+ * Passing the CURRENT state (`currentlyLiked`) picks insert vs delete.
+ * A duplicate-like race (two tabs, double fire) lands on the unique
+ * index (23505) and is treated as success, not an error.
+ */
+export async function togglePostLike(postId, userId, currentlyLiked) {
+  if (currentlyLiked) {
+    const { data, error } = await supabase
+      .from('post_likes')
+      .delete()
+      .eq('post_id', postId)
+      .eq('user_id', userId)
+      .select('id')
+    if (error) return { data: null, error }
+    // 0 rows deleted = someone else (or a stale UI) already unliked it;
+    // the end state matches what the user asked for, so it's fine.
+    return { data: true, error: null }
+  }
+
+  const { data, error } = await supabase
+    .from('post_likes')
+    .insert({ post_id: postId, user_id: userId })
+    .select('id')
+  if (error) {
+    // Duplicate insert lost the race — the like exists; count already
+    // incremented by the other request's trigger. Treat as success.
+    if (error.code === '23505') return { data: true, error: null }
+    return { data: null, error }
+  }
+  return { data: true, error: null }
 }
 
 /**
@@ -331,8 +374,9 @@ export async function getRecentTransactionsForPost(userId) {
 
 /** Map a raw posts row (with optional joined transaction) to the display
     shape used by the feed and Profile. Privacy: never include the amount
-    when `hide_amount` is true, even for the author's own posts. */
-function toDisplayPost(r, byId) {
+    when `hide_amount` is true, even for the author's own posts.
+    `likedIds` (optional Set) marks posts the current user already liked. */
+function toDisplayPost(r, byId, likedIds = null) {
   const profile = byId.get(r.author_id)
   const tx = Array.isArray(r.transaction) ? r.transaction[0] : r.transaction
   const showAmount = !r.hide_amount && tx?.amount != null
@@ -347,9 +391,26 @@ function toDisplayPost(r, byId) {
     amount: showAmount ? tx.amount : null,
     transaction_date: showAmount ? tx.transaction_date : null,
     like_count: r.like_count,
+    liked: likedIds ? likedIds.has(r.id) : false,
     comment_count: r.comment_count,
     created_at: r.created_at,
   }
+}
+
+/**
+ * Fetch the set of post ids the user has liked, for marking feed rows.
+ * RLS on post_likes lets the caller see likes only on posts they can
+ * already read, so this never leaks foreign likes.
+ */
+async function getLikedPostIds(userId, postIds) {
+  if (postIds.length === 0) return { data: new Set(), error: null }
+  const { data, error } = await supabase
+    .from('post_likes')
+    .select('post_id')
+    .eq('user_id', userId)
+    .in('post_id', postIds)
+  if (error) return { data: null, error }
+  return { data: new Set(data.map((r) => r.post_id)), error: null }
 }
 
 /** Shared select for feed/own-post queries (joined tx via `!left`). */
@@ -377,7 +438,14 @@ export async function getUserPosts(userId) {
   const { data: byId, error: profileErr } = await getProfilesByIds(postAuthorIds)
   if (profileErr) return { data: null, error: profileErr }
 
-  return { data: rows.map((r) => toDisplayPost(r, byId)), error: null }
+  // Which of my posts have I liked? (Profile shows liked state too.)
+  const { data: likedIds, error: likeErr } = await getLikedPostIds(
+    userId,
+    rows.map((r) => r.id)
+  )
+  if (likeErr) return { data: null, error: likeErr }
+
+  return { data: rows.map((r) => toDisplayPost(r, byId, likedIds)), error: null }
 }
 
 /**

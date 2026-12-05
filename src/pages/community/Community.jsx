@@ -11,7 +11,12 @@ import Button from '../../components/common/Button'
 import { Avatar } from '../../components/common/Navbar'
 import { useFab } from '../../components/common/FabContext'
 import { useAuth } from '../../contexts/AuthContext'
-import { getFeedPosts, getRecentTransactionsForPost, createPost } from '../../services/socialService'
+import {
+  getFeedPosts,
+  getRecentTransactionsForPost,
+  createPost,
+  togglePostLike,
+} from '../../services/socialService'
 import { mockProfile } from '../../data/mock'
 import { formatCurrency } from '../../utils/formatCurrency'
 
@@ -30,13 +35,39 @@ function timeAgo(iso) {
   return `${days}d ago`
 }
 
-function PostCard({ post }) {
-  const [liked, setLiked] = useState(false)
+function PostCard({ post, currentUserId }) {
+  // Step 6: real likes. `post.liked`/`post.like_count` come from Supabase
+  // (getFeedPosts). Local state mirrors them so the optimistic toggle can
+  // update instantly and roll back if the server rejects it.
+  const [liked, setLiked] = useState(!!post.liked)
+  const [likeCount, setLikeCount] = useState(post.like_count)
+  const [likeBusy, setLikeBusy] = useState(false)
+  const [likeError, setLikeError] = useState(null)
   const [showComments, setShowComments] = useState(false)
   const [comments, setComments] = useState(post.comments ?? [])
   const [commentDraft, setCommentDraft] = useState('')
 
-  const likeCount = post.like_count + (liked ? 1 : 0)
+  async function toggleLike() {
+    if (likeBusy) return // in-flight guard: no double-fire spam
+    setLikeBusy(true)
+    setLikeError(null)
+
+    // Optimistic update: flip immediately, adjust count to match.
+    const nextLiked = !liked
+    setLiked(nextLiked)
+    setLikeCount((c) => c + (nextLiked ? 1 : -1))
+
+    // `liked` (the state BEFORE this click) tells the service which
+    // action to take: insert a like vs delete the existing one.
+    const { error } = await togglePostLike(post.id, currentUserId, liked)
+    setLikeBusy(false)
+    if (error) {
+      // Rollback: restore the pre-click state and surface the error.
+      setLiked(!nextLiked)
+      setLikeCount((c) => c + (nextLiked ? -1 : 1))
+      setLikeError(error)
+    }
+  }
 
   function addComment(e) {
     e.preventDefault()
@@ -80,14 +111,21 @@ function PostCard({ post }) {
         <button
           type="button"
           aria-pressed={liked}
-          onClick={() => setLiked((v) => !v)}
-          className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium transition hover:bg-accent/10 ${
+          aria-label={liked ? 'Unlike post' : 'Like post'}
+          disabled={likeBusy}
+          onClick={toggleLike}
+          className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium transition hover:bg-accent/10 disabled:cursor-not-allowed disabled:opacity-60 ${
             liked ? 'text-accent' : 'text-ink/60'
           }`}
         >
           <Heart size={16} fill={liked ? 'currentColor' : 'none'} />
           {likeCount}
         </button>
+        {likeError && (
+          <span role="alert" className="text-xs text-expense">
+            {likeError.message}
+          </span>
+        )}
         <button
           type="button"
           onClick={() => setShowComments((v) => !v)}
@@ -459,7 +497,7 @@ export default function Community() {
         )}
 
         {posts?.map((post) => (
-          <PostCard key={post.id} post={post} />
+          <PostCard key={post.id} post={post} currentUserId={user?.id} />
         ))}
 
         <NewPostModal
