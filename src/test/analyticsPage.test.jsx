@@ -84,9 +84,9 @@ describe('Analytics page', () => {
     expect(screen.getByText('Group Debts')).toBeInTheDocument()
 
     expect(screen.getByLabelText('Select year')).toBeInTheDocument()
-    expect(screen.getByLabelText('Trend start month')).toBeInTheDocument()
+    expect(screen.getByLabelText('Trend end month')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'All Time' })).toBeInTheDocument()
-    expect(screen.getByText('Starting month:')).toBeInTheDocument()
+    expect(screen.getByText('Ending month:')).toBeInTheDocument()
   })
 
   it('defaults to the newest year with records ("Showing: the whole of <year>")', async () => {
@@ -160,16 +160,42 @@ describe('Analytics page', () => {
     expect(screen.getAllByText('RM 0.00').length).toBeGreaterThanOrEqual(2) // debts zero
   })
 
-  it('changes the trend window via the start-month picker', async () => {
+  it('treats the picked month as the LAST of the six trend months', async () => {
     const user = userEvent.setup()
     render(withProviders(<Analytics />))
     await screen.findAllByText(new RegExp(`the whole of ${THIS_YEAR}`))
 
     const rangeBefore = screen.getByText(/–/).textContent
-    await user.click(screen.getByLabelText('Trend start month'))
-    const monthList = screen.getByRole('listbox', { name: 'Trend start month' })
-    await user.click(within(monthList).getByRole('option', { name: 'January' }))
-    expect(screen.getByText(/–/).textContent).not.toBe(rangeBefore)
+    await user.click(screen.getByLabelText('Trend end month'))
+    const monthList = screen.getByRole('listbox', { name: 'Trend end month' })
+    await user.click(within(monthList).getByRole('option', { name: 'March' }))
+    // Default end month is the current month; picking March makes March
+    // the 6th month, so the range must now END with "March <year>"
+    const after = screen.getByText(/–/).textContent
+    expect(after).not.toBe(rangeBefore)
+    expect(after).toMatch(new RegExp(`March ${THIS_YEAR}$`))
+  })
+
+  it('month picker offers "Whole year" to return to yearly analytics', async () => {
+    const user = userEvent.setup()
+    render(withProviders(<Analytics />))
+    await screen.findAllByText(new RegExp(`the whole of ${THIS_YEAR}`))
+
+    // Pick a month → summary narrows to that month
+    await user.click(screen.getByLabelText('Select month'))
+    let monthList = screen.getByRole('listbox', { name: 'Select month' })
+    await user.click(within(monthList).getByRole('option', { name: 'March' }))
+    expect(
+      screen.getAllByText((_, el) => el?.textContent === 'Showing: March ' + THIS_YEAR).length
+    ).toBe(2)
+
+    // "Whole year" restores the yearly summary
+    await user.click(screen.getByLabelText('Select month'))
+    monthList = screen.getByRole('listbox', { name: 'Select month' })
+    await user.click(within(monthList).getByRole('option', { name: 'Whole year' }))
+    expect(
+      screen.getAllByText(new RegExp(`the whole of ${THIS_YEAR}`)).length
+    ).toBeGreaterThan(0)
   })
 
   it('shows an error banner with retry when loading fails', async () => {

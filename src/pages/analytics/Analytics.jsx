@@ -77,11 +77,12 @@ function monthEnd(key) {
   return new Date(y, m, 1)
 }
 
-function sixMonthWindow(startKey) {
-  const [y, m] = startKey.split('-').map(Number)
+function sixMonthWindow(endKey) {
+  // The picked month is the LAST of the six; walk backwards from it
+  const [y, m] = endKey.split('-').map(Number)
   const keys = []
-  for (let i = 0; i < 6; i++) {
-    const d = new Date(y, m - 1 + i, 1)
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(y, m - 1 - i, 1)
     keys.push(monthKey(d.getFullYear(), d.getMonth()))
   }
   return keys
@@ -90,7 +91,7 @@ function sixMonthWindow(startKey) {
 function ChartCard({ title, children }) {
   return (
     <section
-      aria-label={typeof title === 'string' ? title : 'Chart'}
+      aria-label={typeof title === "string" ? title : "Chart"}
       className="rounded-card border border-primary-light/60 bg-white p-5 shadow-card"
     >
       {typeof title === 'string' ? (
@@ -110,13 +111,15 @@ const tooltipStyle = {
   fontSize: '0.8rem',
 }
 
-/** Combined Year→Month pickers. Year selects first; month narrows it. */
+/** Combined Year→Month pickers. Year selects first; month narrows it.
+ *  month = null means "whole year" — offered as an explicit option so
+ *  the user can always go back to the yearly view. */
 function YearMonthPicker({ years, year, month, onYear, onMonth, startLabel }) {
   const yearOptions = years.map((y) => ({ value: String(y), label: String(y) }))
-  const monthOptions = MONTHS.map((name, index) => ({
-    value: String(index),
-    label: name,
-  }))
+  const monthOptions = [
+    { value: 'all', label: 'Whole year' },
+    ...MONTHS.map((name, index) => ({ value: String(index), label: name })),
+  ]
 
   return (
     <div className="flex items-center gap-2">
@@ -124,17 +127,17 @@ function YearMonthPicker({ years, year, month, onYear, onMonth, startLabel }) {
         <span className="text-xs font-medium text-ink/50">{startLabel}</span>
       )}
       <Dropdown
-        label={startLabel ? 'Trend start year' : 'Select year'}
+        label={startLabel ? 'Trend end year' : 'Select year'}
         options={yearOptions}
         value={year === null ? String(years[0] ?? new Date().getFullYear()) : String(year)}
         onChange={(v) => onYear(Number(v))}
         minWidth="6rem"
       />
       <Dropdown
-        label={startLabel ? 'Trend start month' : 'Select month'}
+        label={startLabel ? 'Trend end month' : 'Select month'}
         options={monthOptions}
-        value={String(month)}
-        onChange={(v) => onMonth(Number(v))}
+        value={month === null ? 'all' : String(month)}
+        onChange={(v) => onMonth(v === 'all' ? null : Number(v))}
         minWidth="8.5rem"
         align="right"
       />
@@ -250,11 +253,11 @@ export default function Analytics() {
     return [...totals.entries()].map(([name, value]) => ({ name, value }))
   }, [expenses])
 
-  // Monthly trend: fixed 6-month window starting at the picked month
+  // Monthly trend: fixed 6-month window ENDING at the picked month
   const trendData = useMemo(() => {
     if (trend.year === null) return []
-    const startKey = monthKey(trend.year, trend.month)
-    return sixMonthWindow(startKey).map((key) => ({
+    const endKey = monthKey(trend.year, trend.month)
+    return sixMonthWindow(endKey).map((key) => ({
       name: shortMonthLabel(key),
       fullLabel: monthLabel(key),
       Income: transactions
@@ -282,7 +285,6 @@ export default function Analytics() {
   const trendWindow = trend.year === null
     ? sixMonthWindow(monthKey(new Date().getFullYear(), new Date().getMonth()))
     : sixMonthWindow(monthKey(trend.year, trend.month))
-
   return (
     <MainLayout title="Analytics">
       <div className="mx-auto max-w-5xl space-y-4">
@@ -318,7 +320,7 @@ export default function Analytics() {
             <YearMonthPicker
               years={years}
               year={year}
-              month={month === null ? 0 : month}
+              month={month}
               onYear={setYear}
               onMonth={setMonth}
             />
@@ -438,7 +440,7 @@ export default function Analytics() {
                 month={trend.month}
                 onYear={(y) => setTrend((t) => ({ ...t, year: y }))}
                 onMonth={(m) => setTrend((t) => ({ ...t, month: m }))}
-                startLabel="Starting month:"
+                startLabel="Ending month:"
               />
             </span>
           }
