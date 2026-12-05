@@ -1,10 +1,10 @@
 /**
- * Friends page — demo-only. Shows accepted friends, incoming requests
- * (accept/decline) and outgoing requests, plus an "Add Friend" modal that
- * searches a hardcoded directory of demo users. All changes live in local
- * state only; the backend phase swaps this for Supabase queries.
+ * Friends page (Steps 1 & 2 live): the accepted friends list, incoming
+ * and outgoing requests, and the Add Friend search all read/write
+ * Supabase via socialService. Remove Friend stays visual-only until
+ * Step 3 wires a real unfriend function.
  */
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Check, Search, UserMinus, UserPlus, X } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
 import Modal from '../../components/common/Modal'
@@ -12,15 +12,15 @@ import ConfirmDialog from '../../components/common/ConfirmDialog'
 import Button from '../../components/common/Button'
 import { Avatar } from '../../components/common/Navbar'
 import { useFab } from '../../components/common/FabContext'
-import friendsData from '../../data/mock/friends.json'
-
-// Hardcoded "directory" of app users that can be found and added.
-const DIRECTORY = [
-  { user_id: 'b2c3d4e5-0001-4000-8000-000000000006', full_name: 'Nurul Aisyah', course: 'Accounting, Year 2' },
-  { user_id: 'b2c3d4e5-0001-4000-8000-000000000007', full_name: 'Lim Wei Ken', course: 'Computer Science, Year 3' },
-  { user_id: 'b2c3d4e5-0001-4000-8000-000000000008', full_name: 'Priya Raman', course: 'Engineering, Year 1' },
-  { user_id: 'b2c3d4e5-0001-4000-8000-000000000009', full_name: 'Ahmad Firdaus', course: 'Business, Year 2' },
-]
+import { useAuth } from '../../contexts/AuthContext'
+import {
+  getFriends,
+  getFriendRequests,
+  searchUsers,
+  sendFriendRequest,
+  respondToFriendRequest,
+  cancelFriendRequest,
+} from '../../services/socialService'
 
 function FriendRow({ name, subtitle, actions }) {
   return (
@@ -35,7 +35,7 @@ function FriendRow({ name, subtitle, actions }) {
   )
 }
 
-function ActionButton({ label, onClick, tone = 'primary', icon: Icon }) {
+function ActionButton({ label, onClick, tone = 'primary', icon: Icon, disabled }) {
   const tones = {
     primary: 'bg-primary text-white hover:bg-primary/90',
     success: 'bg-income text-white hover:bg-income/90',
@@ -48,7 +48,8 @@ function ActionButton({ label, onClick, tone = 'primary', icon: Icon }) {
       aria-label={label}
       title={label}
       onClick={onClick}
-      className={`flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition ${tones[tone]}`}
+      disabled={disabled}
+      className={`flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${tones[tone]}`}
     >
       <Icon size={14} />
       <span className="hidden sm:inline">{label}</span>
@@ -56,14 +57,46 @@ function ActionButton({ label, onClick, tone = 'primary', icon: Icon }) {
   )
 }
 
-/** Add Friend modal — search the demo directory and send requests. */
-function AddFriendModal({ open, onClose, onRequest, sentTo }) {
+/**
+ * Add Friend modal — searches real profiles via `searchUsers` and sends
+ * real friend requests. `sentTo` (a Set of user ids) hides users already
+ * requested in this session so the UI does not offer them again.
+ */
+function AddFriendModal({ open, onClose, currentUserId, sentTo, onRequest }) {
   const [query, setQuery] = useState('')
-  const results = DIRECTORY.filter(
-    (u) =>
-      !sentTo.has(u.user_id) &&
-      u.full_name.toLowerCase().includes(query.trim().toLowerCase())
-  )
+  const [results, setResults] = useState(null) // null = no search yet
+  const [searching, setSearching] = useState(false)
+  const [requestError, setRequestError] = useState(null)
+
+  // Debounced search: run once typing settles (300ms) instead of per keystroke
+  useEffect(() => {
+    if (!open) return
+    setRequestError(null)
+    const trimmed = query.trim()
+    if (!trimmed) {
+      setResults(null)
+      return
+    }
+    const timer = setTimeout(async () => {
+      setSearching(true)
+      const { data, error } = await searchUsers(trimmed, currentUserId)
+      setSearching(false)
+      if (error) setRequestError(error)
+      else setResults(data)
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [query, open, currentUserId])
+
+  async function handleRequest(user) {
+    setRequestError(null)
+    const { error } = await sendFriendRequest(currentUserId, user.id)
+    if (error) {
+      setRequestError(error)
+      return
+    }
+    onRequest(user)
+    setResults((current) => current?.filter((u) => u.id !== user.id) ?? null)
+  }
 
   return (
     <Modal open={open} onClose={onClose} title="Add Friend" maxWidth="max-w-md">
@@ -83,24 +116,40 @@ function AddFriendModal({ open, onClose, onRequest, sentTo }) {
           />
         </div>
 
-        {results.length === 0 ? (
+        {requestError && (
+          <p role="alert" className="rounded-xl bg-expense/10 px-3 py-2 text-xs text-expense">
+            {requestError.message}
+          </p>
+        )}
+
+        {searching ? (
+          <p className="py-6 text-center text-sm text-ink/50" aria-live="polite">
+            Searching…
+          </p>
+        ) : results === null ? (
+          <p className="py-6 text-center text-sm text-ink/50">
+            Type a name to search for Duit Mana? users.
+          </p>
+        ) : results.length === 0 ? (
           <p className="py-6 text-center text-sm text-ink/50">No users found.</p>
         ) : (
           <ul className="divide-y divide-primary-light/40">
-            {results.map((user) => (
-              <li key={user.user_id} className="flex items-center gap-3 py-2">
-                <Avatar name={user.full_name} colorIndex={user.full_name.length % 4} />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-ink">{user.full_name}</p>
-                  <p className="truncate text-xs text-ink/50">{user.course}</p>
-                </div>
-                <ActionButton
-                  label="Add"
-                  icon={UserPlus}
-                  onClick={() => onRequest(user)}
-                />
+            {results
+              .filter((u) => !sentTo.has(u.id))
+              .map((user) => (
+                <li key={user.id} className="flex items-center gap-3 py-2">
+                  <Avatar name={user.full_name} colorIndex={user.full_name.length % 4} />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-ink">{user.full_name}</p>
+                  </div>
+                  <ActionButton label="Add" icon={UserPlus} onClick={() => handleRequest(user)} />
+                </li>
+              ))}
+            {results.length > 0 && results.every((u) => sentTo.has(u.id)) && (
+              <li className="py-4 text-center text-sm text-ink/50">
+                You have already sent requests to everyone found.
               </li>
-            ))}
+            )}
           </ul>
         )}
       </div>
@@ -109,67 +158,124 @@ function AddFriendModal({ open, onClose, onRequest, sentTo }) {
 }
 
 export default function Friends() {
-  const [friends, setFriends] = useState(friendsData)
-  const [sentTo, setSentTo] = useState(() => new Set())
+  const { user, loading: authLoading } = useAuth()
   const [modalOpen, setModalOpen] = useState(false)
   // Friend pending removal — holds the id while the confirm dialog is open.
   const [removing, setRemoving] = useState(null)
   const fab = useFab()
 
+  // Live data (Step 2). null = loading, [] = loaded-but-empty.
+  const [accepted, setAccepted] = useState(null)
+  const [requests, setRequests] = useState({ incoming: [], outgoing: [] })
+  const [listError, setListError] = useState(null)
+  const [sentTo, setSentTo] = useState(() => new Set())
+  // Outgoing request being cancelled (confirmation-free, id while in flight)
+  const [cancelling, setCancelling] = useState(null)
+
+  const refresh = useCallback(async () => {
+    if (!user) return
+    const [friendsRes, requestsRes] = await Promise.all([
+      getFriends(user.id),
+      getFriendRequests(user.id),
+    ])
+    if (friendsRes.error) setListError(friendsRes.error)
+    else {
+      setAccepted(friendsRes.data)
+      setListError(null)
+    }
+    if (requestsRes.error) setListError(requestsRes.error)
+    else setRequests(requestsRes.data)
+  }, [user])
+
+  useEffect(() => {
+    // authLoading true → still checking the session; wait, don't flash "loading"
+    // for logged-out visitors. When loading finishes without a user, show the
+    // login hint instead of staying stuck.
+    if (authLoading || !user) return
+    let cancelled = false
+    getFriends(user.id).then(({ data, error }) => {
+      if (cancelled) return
+      if (error) setListError(error)
+      else setAccepted(data)
+    })
+    getFriendRequests(user.id).then(({ data, error }) => {
+      if (cancelled) return
+      if (error) setListError(error)
+      else setRequests(data)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [authLoading, user])
+
   // Register the Add Friend modal as this page's mobile FAB action.
   useEffect(() => {
+    if (!user) return
     fab?.setAction({
       label: 'Add Friend',
       content: (
         <AddFriendModal
-          onClose={() => setModalOpen(false)}
-          onRequest={requestFriend}
+          currentUserId={user.id}
           sentTo={sentTo}
+          onRequest={(target) => {
+            setSentTo((prev) => new Set(prev).add(target.id))
+            setRequests((current) => ({
+              ...current,
+              outgoing: [
+                ...current.outgoing,
+                {
+                  id: `pending-${target.id}`,
+                  user_id: target.id,
+                  full_name: target.full_name,
+                  avatar_url: null,
+                },
+              ],
+            }))
+          }}
         />
       ),
     })
     return () => fab?.setAction(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sentTo])
+  }, [user, sentTo])
 
-  const accepted = friends.filter((f) => f.status === 'accepted')
-  const incoming = friends.filter((f) => f.status === 'pending_incoming')
-  const outgoing = friends.filter((f) => f.status === 'pending_outgoing')
-
-  function respond(friendId, accept) {
-    setFriends((current) =>
-      accept
-        ? current.map((f) =>
-            f.friend_id === friendId ? { ...f, status: 'accepted' } : f
-          )
-        : current.filter((f) => f.friend_id !== friendId)
-    )
+  // ---- actions ----
+  async function handleRespond(requestId, status) {
+    setListError(null)
+    const { error } = await respondToFriendRequest(requestId, status)
+    if (error) {
+      setListError(error)
+      return
+    }
+    await refresh() // accepted → new friend appears immediately in both lists
   }
 
-  function removeFriend(friendId) {
-    setFriends((current) => current.filter((f) => f.friend_id !== friendId))
-    setRemoving(null)
-  }
-
-  const removingFriend = friends.find((f) => f.friend_id === removing)
-
-  function requestFriend(user) {
-    setSentTo((prev) => new Set(prev).add(user.user_id))
-    setFriends((current) => [
+  async function handleCancel(requestId) {
+    if (cancelling) return
+    setCancelling(requestId)
+    setListError(null)
+    const { error } = await cancelFriendRequest(requestId)
+    setCancelling(null)
+    if (error) {
+      setListError(error)
+      return
+    }
+    setRequests((current) => ({
       ...current,
-      {
-        friend_id: user.user_id,
-        full_name: user.full_name,
-        avatar_url: null,
-        status: 'pending_outgoing',
-      },
-    ])
+      outgoing: current.outgoing.filter((r) => r.id !== requestId),
+    }))
   }
+
+  const removingFriend = accepted?.find((f) => f.friend_id === removing)
 
   const sectionClass =
     'overflow-hidden rounded-card border border-primary-light/60 bg-white shadow-[0_8px_24px_rgba(17,17,17,0.08)]'
   const headingClass =
     'border-b border-primary-light/50 bg-primary-light/20 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-ink/60'
+
+  const loggedIn = !authLoading && !!user
+  const incoming = requests.incoming
+  const outgoing = requests.outgoing
 
   return (
     <MainLayout title="Friends">
@@ -177,12 +283,28 @@ export default function Friends() {
         <Button
           className="hidden w-full md:inline-flex"
           onClick={() => setModalOpen(true)}
+          disabled={!loggedIn}
         >
           <UserPlus size={18} />
           Add Friend
         </Button>
 
-        {incoming.length > 0 && (
+        {listError && (
+          <div
+            role="alert"
+            className="rounded-card border border-expense/40 bg-expense/5 px-4 py-3 text-sm text-expense"
+          >
+            {listError.message}
+          </div>
+        )}
+
+        {!loggedIn && (
+          <p className="rounded-card border border-primary-light/60 bg-white px-4 py-8 text-center text-sm text-ink/50">
+            Please log in to see your friends and requests.
+          </p>
+        )}
+
+        {loggedIn && incoming.length > 0 && (
           <section aria-labelledby="requests-heading" className={sectionClass}>
             <h2 id="requests-heading" className={headingClass}>
               Friend Requests ({incoming.length})
@@ -190,7 +312,7 @@ export default function Friends() {
             <ul className="divide-y divide-primary-light/40">
               {incoming.map((f) => (
                 <FriendRow
-                  key={f.friend_id}
+                  key={f.id}
                   name={f.full_name}
                   subtitle="Wants to be your friend"
                   actions={
@@ -199,13 +321,13 @@ export default function Friends() {
                         label="Accept"
                         icon={Check}
                         tone="success"
-                        onClick={() => respond(f.friend_id, true)}
+                        onClick={() => handleRespond(f.id, 'accepted')}
                       />
                       <ActionButton
                         label="Decline"
                         icon={X}
                         tone="danger"
-                        onClick={() => respond(f.friend_id, false)}
+                        onClick={() => handleRespond(f.id, 'declined')}
                       />
                     </div>
                   }
@@ -215,35 +337,41 @@ export default function Friends() {
           </section>
         )}
 
-        <section aria-labelledby="all-friends-heading" className={sectionClass}>
-          <h2 id="all-friends-heading" className={headingClass}>
-            My Friends ({accepted.length})
-          </h2>
-          {accepted.length === 0 ? (
-            <p className="px-4 py-8 text-center text-sm text-ink/50">
-              No friends yet — add one with the button above.
-            </p>
-          ) : (
-            <ul className="divide-y divide-primary-light/40">
-              {accepted.map((f) => (
-                <FriendRow
-                  key={f.friend_id}
-                  name={f.full_name}
-                  actions={
-                    <ActionButton
-                      label="Remove"
-                      icon={UserMinus}
-                      tone="ghost"
-                      onClick={() => setRemoving(f.friend_id)}
-                    />
-                  }
-                />
-              ))}
-            </ul>
-          )}
-        </section>
+        {loggedIn && (
+          <section aria-labelledby="all-friends-heading" className={sectionClass}>
+            <h2 id="all-friends-heading" className={headingClass}>
+              My Friends {accepted && `(${accepted.length})`}
+            </h2>
+            {accepted === null ? (
+              <p className="px-4 py-8 text-center text-sm text-ink/50" aria-live="polite">
+                Loading your friends…
+              </p>
+            ) : accepted.length === 0 ? (
+              <p className="px-4 py-8 text-center text-sm text-ink/50">
+                No friends yet — add one with the button above.
+              </p>
+            ) : (
+              <ul className="divide-y divide-primary-light/40">
+                {accepted.map((f) => (
+                  <FriendRow
+                    key={f.friend_id}
+                    name={f.full_name}
+                    actions={
+                      <ActionButton
+                        label="Remove"
+                        icon={UserMinus}
+                        tone="ghost"
+                        onClick={() => setRemoving(f.friend_id)}
+                      />
+                    }
+                  />
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
 
-        {outgoing.length > 0 && (
+        {loggedIn && outgoing.length > 0 && (
           <section aria-labelledby="sent-heading" className={sectionClass}>
             <h2 id="sent-heading" className={headingClass}>
               Requests Sent ({outgoing.length})
@@ -251,13 +379,17 @@ export default function Friends() {
             <ul className="divide-y divide-primary-light/40">
               {outgoing.map((f) => (
                 <FriendRow
-                  key={f.friend_id}
+                  key={f.id}
                   name={f.full_name}
                   subtitle="Waiting for a response"
                   actions={
-                    <span className="rounded-full bg-periwinkle/60 px-3 py-1 text-xs font-medium text-ink/70">
-                      Pending
-                    </span>
+                    <ActionButton
+                      label="Cancel"
+                      icon={X}
+                      tone="ghost"
+                      disabled={cancelling === f.id}
+                      onClick={() => handleCancel(f.id)}
+                    />
                   }
                 />
               ))}
@@ -265,19 +397,40 @@ export default function Friends() {
           </section>
         )}
 
-        <AddFriendModal
-          open={modalOpen}
-          onClose={() => setModalOpen(false)}
-          onRequest={requestFriend}
-          sentTo={sentTo}
-        />
+        {user && (
+          <AddFriendModal
+            open={modalOpen}
+            onClose={() => setModalOpen(false)}
+            currentUserId={user.id}
+            sentTo={sentTo}
+            onRequest={(target) => {
+              setSentTo((prev) => new Set(prev).add(target.id))
+              setRequests((current) => ({
+                ...current,
+                outgoing: [
+                  ...current.outgoing,
+                  {
+                    id: `pending-${target.id}`,
+                    user_id: target.id,
+                    full_name: target.full_name,
+                    avatar_url: null,
+                  },
+                ],
+              }))
+            }}
+          />
+        )}
 
         <ConfirmDialog
           open={!!removing}
           title={`Remove ${removingFriend?.full_name ?? 'friend'}?`}
           message="They will be removed from your friends list and you will no longer see each other's posts. You can send them a new friend request later."
           confirmLabel="Remove Friend"
-          onConfirm={() => removeFriend(removing)}
+          onConfirm={() => {
+            // Step 3 will make this a real delete; for now visual only.
+            setAccepted((current) => current?.filter((f) => f.friend_id !== removing) ?? current)
+            setRemoving(null)
+          }}
           onClose={() => setRemoving(null)}
         />
       </div>

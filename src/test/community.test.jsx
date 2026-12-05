@@ -1,8 +1,11 @@
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 
+// --- Supabase client mock: an anonymous session by default; Friends
+// tests override getSession to return a logged-in user. `from` is a
+// chainable stub for AuthContext's profile fetch. ---
 vi.mock('../lib/supabaseClient', () => ({
   supabase: {
     auth: {
@@ -10,13 +13,76 @@ vi.mock('../lib/supabaseClient', () => ({
       onAuthStateChange: vi.fn(() => ({ data: { subscription: { unsubscribe: vi.fn() } } })),
       signOut: vi.fn(),
     },
+    from: vi.fn(() => ({
+      select: () => ({ eq: () => ({ single: () => Promise.resolve({ data: null, error: null }) }) }),
+    })),
   },
 }))
 
+// --- socialService mock: every function returns { data, error } ---
+vi.mock('../services/socialService', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    getFriends: vi.fn().mockResolvedValue({ data: [], error: null }),
+    getFriendRequests: vi.fn().mockResolvedValue({ data: { incoming: [], outgoing: [] }, error: null }),
+    searchUsers: vi.fn().mockResolvedValue({ data: [], error: null }),
+    sendFriendRequest: vi.fn().mockResolvedValue({ data: null, error: null }),
+    respondToFriendRequest: vi.fn().mockResolvedValue({ data: {}, error: null }),
+    cancelFriendRequest: vi.fn().mockResolvedValue({ data: {}, error: null }),
+  }
+})
+
+import { supabase } from '../lib/supabaseClient'
+import {
+  getFriends,
+  getFriendRequests,
+  searchUsers,
+  sendFriendRequest,
+} from '../services/socialService'
 import { AuthProvider } from '../contexts/AuthContext'
 import { FabProvider } from '../components/common/FabContext'
 import Community from '../pages/community/Community'
 import Friends from '../pages/community/Friends'
+
+const MOCK_USER = { id: '11111111-2222-3333-4444-555555555555', email: 'tester@duit.mana' }
+
+// Fake in-memory data the mocked service functions return; tests mutate
+// this then trigger the page's own refresh path.
+let mockFriends = []
+let mockRequests = { incoming: [], outgoing: [] }
+
+function resetFriendsData() {
+  mockFriends = [
+    { friend_id: 'u-wei-jeng', full_name: 'Wei Jeng', avatar_url: null },
+    { friend_id: 'u-jason-tan', full_name: 'Jason Tan', avatar_url: null },
+    { friend_id: 'u-amirah', full_name: 'Amirah Zulkifli', avatar_url: null },
+  ]
+  mockRequests = {
+    incoming: [
+      { id: 'req-1', user_id: 'u-siti', from_user: 'u-siti', to_user: MOCK_USER.id, full_name: 'Siti Nurhaliza', avatar_url: null },
+    ],
+    outgoing: [
+      { id: 'req-2', user_id: 'u-daniel', from_user: MOCK_USER.id, to_user: 'u-daniel', full_name: 'Daniel Wong', avatar_url: null },
+    ],
+  }
+  // Live mocks: read the module-level variables on each call so tests can
+  // mutate the "database" and have the page's refresh see the new state.
+  getFriends.mockImplementation(() => Promise.resolve({ data: mockFriends, error: null }))
+  getFriendRequests.mockImplementation(() =>
+    Promise.resolve({ data: { incoming: mockRequests.incoming, outgoing: mockRequests.outgoing }, error: null })
+  )
+  searchUsers.mockResolvedValue({ data: [], error: null })
+  sendFriendRequest.mockResolvedValue({ data: null, error: null })
+}
+
+async function renderFriendsAsUser() {
+  resetFriendsData()
+  supabase.auth.getSession.mockResolvedValueOnce({ data: { session: { user: MOCK_USER } } })
+  render(withProviders(<Friends />))
+  // The friends list renders asynchronously after the session resolves
+  await screen.findByText(/my friends \(3\)/i)
+}
 
 function withProviders(ui, initialEntries = ['/']) {
   return (
@@ -123,8 +189,15 @@ describe('Community feed', () => {
 })
 
 describe('Friends page', () => {
-  it('lists friends, incoming and outgoing requests', () => {
+  it('shows the logged-out hint instead of a stuck loading state', () => {
     render(withProviders(<Friends />))
+
+    expect(screen.getByText(/please log in/i)).toBeInTheDocument()
+    expect(screen.queryByText(/loading your friends/i)).not.toBeInTheDocument()
+  })
+
+  it('lists friends, incoming and outgoing requests', async () => {
+    await renderFriendsAsUser()
 
     expect(screen.getByText('Wei Jeng')).toBeInTheDocument()
     expect(screen.getByText('Siti Nurhaliza')).toBeInTheDocument() // incoming
@@ -135,27 +208,35 @@ describe('Friends page', () => {
 
   it('accepts an incoming request into the friends list', async () => {
     const user = userEvent.setup()
-    render(withProviders(<Friends />))
+    await renderFriendsAsUser()
 
+    // Accept: service updates the row, then the page refreshes both lists
+    mockFriends.push({ friend_id: 'u-siti', full_name: 'Siti Nurhaliza', avatar_url: null })
+    mockRequests.incoming = []
     await user.click(screen.getByRole('button', { name: /accept/i }))
 
-    expect(screen.getByText(/my friends \(4\)/i)).toBeInTheDocument()
+    await screen.findByText(/my friends \(4\)/i)
     expect(screen.queryByText(/friend requests/i)).not.toBeInTheDocument()
+    expect(getFriendRequests).toHaveBeenCalled()
   })
 
   it('declines an incoming request', async () => {
     const user = userEvent.setup()
-    render(withProviders(<Friends />))
+    await renderFriendsAsUser()
 
+    mockRequests.incoming = []
     await user.click(screen.getByRole('button', { name: /decline/i }))
 
-    expect(screen.queryByText('Siti Nurhaliza')).not.toBeInTheDocument()
+    // Wait for the async refresh to remove the row, then assert
+    await waitFor(() => {
+      expect(screen.queryByText('Siti Nurhaliza')).not.toBeInTheDocument()
+    })
     expect(screen.getByText(/my friends \(3\)/i)).toBeInTheDocument()
   })
 
-  it('removes a friend only after confirming', async () => {
+  it('removes a friend only after confirming (visual until Step 3)', async () => {
     const user = userEvent.setup()
-    render(withProviders(<Friends />))
+    await renderFriendsAsUser()
 
     // First Remove click opens the confirmation dialog, nothing deleted yet
     await user.click(screen.getAllByRole('button', { name: /remove/i })[0])
@@ -165,22 +246,43 @@ describe('Friends page', () => {
 
     await user.click(within(dialog).getByRole('button', { name: 'Remove Friend' }))
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
-    expect(screen.getByText(/my friends \(2\)/i)).toBeInTheDocument()
+    await screen.findByText(/my friends \(2\)/i)
   })
 
-  it('searches the directory and sends a friend request', async () => {
+  it('cancels an outgoing request', async () => {
     const user = userEvent.setup()
-    render(withProviders(<Friends />))
+    await renderFriendsAsUser()
+
+    await user.click(screen.getByRole('button', { name: /cancel/i }))
+
+    await waitFor(() => {
+      expect(screen.queryByText(/requests sent/i)).not.toBeInTheDocument()
+    })
+    expect(screen.queryByText('Daniel Wong')).not.toBeInTheDocument()
+  })
+
+  it('searches real profiles and sends a friend request', async () => {
+    const user = userEvent.setup()
+    await renderFriendsAsUser()
+    searchUsers.mockResolvedValue({
+      data: [{ id: 'u-priya', full_name: 'Priya Raman', avatar_url: null }],
+      error: null,
+    })
 
     await user.click(screen.getAllByRole('button', { name: /add friend/i })[0])
     const dialog = screen.getByRole('dialog', { name: 'Add Friend' })
 
     await user.type(within(dialog).getByLabelText('Search users to add'), 'priya')
-    expect(within(dialog).getByText('Priya Raman')).toBeInTheDocument()
+    expect(await within(dialog).findByText('Priya Raman')).toBeInTheDocument()
+    expect(searchUsers).toHaveBeenCalledWith('priya', MOCK_USER.id)
 
-    await user.click(within(dialog).getByRole('button', { name: /add\b/i }))
-    // Sent requests move out of the directory and appear as pending
-    expect(within(dialog).queryByText('Priya Raman')).not.toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: /^add$/i }))
+    expect(sendFriendRequest).toHaveBeenCalledWith(MOCK_USER.id, 'u-priya')
+
+    // The user moves out of the search results and appears as pending
+    await waitFor(() => {
+      expect(within(dialog).queryByText('Priya Raman')).not.toBeInTheDocument()
+    })
     expect(screen.getByText(/requests sent \(2\)/i)).toBeInTheDocument()
   })
 })
