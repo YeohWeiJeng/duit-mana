@@ -54,6 +54,15 @@ vi.mock('../services/accountService', async (importOriginal) => {
   return { ...actual, getAccounts }
 })
 
+// The Dashboard's copy of the modal on main uses dashboardService; stub it
+// too so any test rendering both paths gets stable fixtures.
+vi.mock('../services/dashboardService', async (importOriginal) => ({
+  ...(await importOriginal()),
+  getCategories,
+  getAccounts,
+  addTransaction,
+}))
+
 beforeEach(() => {
   getTransactions.mockReset().mockResolvedValue(mockTransactions)
   getAccounts.mockReset().mockResolvedValue(accountsData)

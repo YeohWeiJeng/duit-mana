@@ -45,16 +45,17 @@ function formFrom(initial) {
 export default function AddTransactionModal({ open, onClose, initial, transaction, onSaved }) {
   const [accounts, setAccounts] = useState([])
   const [categories, setCategories] = useState([])
-  const [form, setForm] = useState(() => formFrom(transaction))
+
+  // `transaction` (edit) wins over `initial` (OCR prefill). Keyed off the
+  // source object so a changed prefill re-seeds the form on next open,
+  // and lazy-initialized so a prefill present at mount fills the form.
+  const formSeed = transaction ?? initial ?? null
+  const [seedKey, setSeedKey] = useState(formSeed)
+  const [form, setForm] = useState(() => formFrom(formSeed))
   const [error, setError] = useState('')
-  const [saving, setSaving] = useState(false)
-
-  const editing = !!transaction
-
-  useEffect(() => {
-    if (!open) return
-    // `transaction` (edit) wins over `initial` (OCR prefill)
-    setForm(formFrom(transaction ?? initial))
+  if (formSeed !== seedKey) {
+    setSeedKey(formSeed)
+    setForm(formFrom(formSeed))
     setError('')
     // Load pickers fresh each open so a newly added account appears
     getAccounts()
@@ -63,12 +64,25 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
     getCategories()
       .then(setCategories)
       .catch(() => setCategories([]))
-  }, [open, transaction, initial])
+  }
+
+  useEffect(() => {
+    if (!open) return
+    setError('')
+    getAccounts()
+      .then(setAccounts)
+      .catch(() => setAccounts([]))
+    getCategories()
+      .then(setCategories)
+      .catch(() => setCategories([]))
+  }, [open])
 
   function setField(key, value) {
     setForm((f) => ({ ...f, [key]: value }))
   }
+  const [saving, setSaving] = useState(false)
 
+  const editing = !!transaction
   const relevantCategories = useMemo(
     () => categories.filter((c) => c.transaction_type === form.transaction_type),
     [categories, form.transaction_type]
@@ -93,6 +107,7 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
       }
       onClose()
       setForm(formFrom(null))
+      setSeedKey(null)
       onSaved?.()
     } catch (err) {
       setError(err.message ?? 'Could not save the transaction.')

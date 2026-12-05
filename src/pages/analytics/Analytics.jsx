@@ -22,13 +22,14 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { ChevronDown, Users } from 'lucide-react'
+import { AlertTriangle, ChevronDown, Users } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
 import Dropdown from '../../components/common/Dropdown'
-import accounts from '../../data/mock/accounts.json'
-import categories from '../../data/mock/categories.json'
-import { mockTransactions as transactions } from '../../data/mock'
-import { getGroups, subscribe, MY_ID } from '../../data/mock/groupStore'
+import Button from '../../components/common/Button'
+import {
+  getTransactions,
+  getMyGroupBalances,
+} from '../../services/analyticsService'
 import { formatCurrency } from '../../utils/formatCurrency'
 
 const MONTHS = [
@@ -42,8 +43,10 @@ const DONUT_COLORS = [
   '#111111', '#E5484D', '#30A46C',
 ]
 
-/** Every year that actually has transaction records (newest first). */
-function availableYears() {
+/** Every year that actually has transaction records (newest first).
+ *  Falls back to the current year so the picker never renders empty. */
+function availableYears(transactions) {
+  if (transactions.length === 0) return [new Date().getFullYear()]
   const years = new Set(
     transactions.map((t) => new Date(t.transaction_date).getFullYear())
   )
@@ -74,11 +77,12 @@ function monthEnd(key) {
   return new Date(y, m, 1)
 }
 
-function sixMonthWindow(startKey) {
-  const [y, m] = startKey.split('-').map(Number)
+function sixMonthWindow(endKey) {
+  // The picked month is the LAST of the six; walk backwards from it
+  const [y, m] = endKey.split('-').map(Number)
   const keys = []
-  for (let i = 0; i < 6; i++) {
-    const d = new Date(y, m - 1 + i, 1)
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(y, m - 1 - i, 1)
     keys.push(monthKey(d.getFullYear(), d.getMonth()))
   }
   return keys
@@ -87,7 +91,7 @@ function sixMonthWindow(startKey) {
 function ChartCard({ title, children }) {
   return (
     <section
-      aria-label={typeof title === 'string' ? title : 'Chart'}
+      aria-label={typeof title === "string" ? title : "Chart"}
       className="rounded-card border border-primary-light/60 bg-white p-5 shadow-card"
     >
       {typeof title === 'string' ? (
@@ -107,14 +111,19 @@ const tooltipStyle = {
   fontSize: '0.8rem',
 }
 
-/** Combined Year→Month pickers. Year selects first; month narrows it. */
-function YearMonthPicker({ year, month, onYear, onMonth, startLabel }) {
-  const years = useMemo(() => availableYears(), [])
+/** Combined Year→Month pickers. Year selects first; month narrows it.
+ *  month = null means "whole year" — offered as an explicit option so
+ *  the user can always go back to the yearly view. The trend picker
+ *  (startLabel set) always targets a specific month, so it has no
+ *  whole-year option. */
+function YearMonthPicker({ years, year, month, onYear, onMonth, startLabel }) {
   const yearOptions = years.map((y) => ({ value: String(y), label: String(y) }))
-  const monthOptions = MONTHS.map((name, index) => ({
-    value: String(index),
-    label: name,
-  }))
+  const monthOptions = startLabel
+    ? MONTHS.map((name, index) => ({ value: String(index), label: name }))
+    : [
+        { value: 'all', label: 'Whole year' },
+        ...MONTHS.map((name, index) => ({ value: String(index), label: name })),
+      ]
 
   return (
     <div className="flex items-center gap-2">
@@ -122,17 +131,17 @@ function YearMonthPicker({ year, month, onYear, onMonth, startLabel }) {
         <span className="text-xs font-medium text-ink/50">{startLabel}</span>
       )}
       <Dropdown
-        label={startLabel ? 'Trend start year' : 'Select year'}
+        label={startLabel ? 'Trend end year' : 'Select year'}
         options={yearOptions}
-        value={String(year)}
+        value={year === null ? String(years[0] ?? new Date().getFullYear()) : String(year)}
         onChange={(v) => onYear(Number(v))}
         minWidth="6rem"
       />
       <Dropdown
-        label={startLabel ? 'Trend start month' : 'Select month'}
+        label={startLabel ? 'Trend end month' : 'Select month'}
         options={monthOptions}
-        value={String(month)}
-        onChange={(v) => onMonth(Number(v))}
+        value={month === null ? 'all' : String(month)}
+        onChange={(v) => onMonth(v === 'all' ? null : Number(v))}
         minWidth="8.5rem"
         align="right"
       />
@@ -141,16 +150,52 @@ function YearMonthPicker({ year, month, onYear, onMonth, startLabel }) {
 }
 
 export default function Analytics() {
-  const years = useMemo(() => availableYears(), [])
-  const [year, setYear] = useState(years[0])
+  const [transactions, setTransactions] = useState([])
+  const [groupBalances, setGroupBalances] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+
+  const years = useMemo(() => availableYears(transactions), [transactions])
+  const [year, setYear] = useState(null)
   // null = whole year summary; a number = that month only
   const [month, setMonth] = useState(null)
   const [allTime, setAllTime] = useState(false)
-  const [trend, setTrend] = useState({ year: years[0], month: new Date().getMonth() })
+  const [trend, setTrend] = useState({ year: null, month: new Date().getMonth() })
   const [showOweDetails, setShowOweDetails] = useState(false)
   const [showOwedDetails, setShowOwedDetails] = useState(false)
-  const [groups, setGroups] = useState(getGroups)
-  useEffect(() => subscribe(setGroups), [])
+
+  // Initial + retry fetch. All setState calls happen inside promise
+  // callbacks (asynchronous), never synchronously in the effect body.
+  function fetchAll() {
+    Promise.all([getTransactions(), getMyGroupBalances()])
+      .then(([txRows, balances]) => {
+        setTransactions(txRows)
+        setGroupBalances(balances)
+        // Seed the pickers with the newest year that has records; with
+        // no records at all, fall back to the current year so the
+        // period strip and charts render a coherent (zero) view
+        const newest = txRows.length > 0
+          ? availableYears(txRows)[0]
+          : new Date().getFullYear()
+        setYear((current) => current ?? newest)
+        setTrend((t) => (t.year === null ? { ...t, year: newest } : t))
+        setLoadError('')
+        setLoading(false)
+      })
+      .catch((err) => {
+        setLoadError(err.message ?? 'Could not load analytics data.')
+        setLoading(false)
+      })
+  }
+
+  function retry() {
+    setLoading(true)
+    fetchAll()
+  }
+
+  useEffect(() => {
+    fetchAll()
+  }, [])
 
   const inMonth = (t, key) => {
     const d = new Date(t.transaction_date)
@@ -159,6 +204,7 @@ export default function Analytics() {
 
   // Period transactions: all time / whole year / single month
   const periodTx = useMemo(() => {
+    if (year === null) return []
     if (allTime) return transactions
     if (month === null) {
       return transactions.filter(
@@ -166,13 +212,15 @@ export default function Analytics() {
       )
     }
     return transactions.filter((t) => inMonth(t, monthKey(year, month)))
-  }, [allTime, year, month])
+  }, [transactions, year, month, allTime])
 
-  const periodLabel = allTime
-    ? 'All time'
-    : month === null
-      ? `the whole of ${year}`
-      : monthLabel(monthKey(year, month))
+  const periodLabel = year === null
+    ? ''
+    : allTime
+      ? 'All time'
+      : month === null
+        ? `the whole of ${year}`
+        : monthLabel(monthKey(year, month))
 
   const expenses = useMemo(
     () => periodTx.filter((t) => t.transaction_type === 'expense'),
@@ -187,11 +235,11 @@ export default function Analytics() {
     { name: 'Expense', amount: totalExpense },
   ]
 
-  // Category donut (expenses only)
+  // Category donut (expenses only) — names come flattened from the service
   const categoryData = useMemo(() => {
     const totals = new Map()
     for (const tx of expenses) {
-      const name = categories.find((c) => c.id === tx.category_id)?.name ?? 'Other'
+      const name = tx.category_name ?? 'Other'
       totals.set(name, (totals.get(name) ?? 0) + Number(tx.amount))
     }
     return [...totals.entries()]
@@ -203,16 +251,17 @@ export default function Analytics() {
   const accountData = useMemo(() => {
     const totals = new Map()
     for (const tx of expenses) {
-      const name = accounts.find((a) => a.id === tx.account_id)?.name ?? 'Other'
+      const name = tx.account_name ?? 'Other'
       totals.set(name, (totals.get(name) ?? 0) + Number(tx.amount))
     }
     return [...totals.entries()].map(([name, value]) => ({ name, value }))
   }, [expenses])
 
-  // Monthly trend: fixed 6-month window starting at the picked month
+  // Monthly trend: fixed 6-month window ENDING at the picked month
   const trendData = useMemo(() => {
-    const startKey = monthKey(trend.year, trend.month)
-    return sixMonthWindow(startKey).map((key) => ({
+    if (trend.year === null) return []
+    const endKey = monthKey(trend.year, trend.month)
+    return sixMonthWindow(endKey).map((key) => ({
       name: shortMonthLabel(key),
       fullLabel: monthLabel(key),
       Income: transactions
@@ -222,31 +271,58 @@ export default function Analytics() {
         .filter((t) => t.transaction_type === 'expense' && inMonth(t, key))
         .reduce((s, t) => s + Number(t.amount), 0),
     }))
-  }, [trend])
+  }, [transactions, trend])
 
-  // Group debts from active groups only (same logic as the dashboard)
+  // Group debts from the balances view (active groups only; closed
+  // groups are excluded here — the dashboard handles its own hint)
   const myDebts = []
   const owedToMe = []
-  for (const group of groups) {
-    if (group.status === 'closed') continue
-    const me = group.members.find((m) => m.user_id === MY_ID && m.status !== 'invited')
-    if (!me || Number(me.net_balance) === 0) continue
-    const entry = { groupName: group.name, amount: Math.abs(Number(me.net_balance)) }
-    if (Number(me.net_balance) < 0) myDebts.push(entry)
+  for (const row of groupBalances) {
+    if (row.group_status !== 'active' || Number(row.net_balance) === 0) continue
+    const entry = { groupName: row.group_name, amount: Math.abs(Number(row.net_balance)) }
+    if (Number(row.net_balance) < 0) myDebts.push(entry)
     else owedToMe.push(entry)
   }
   const totalOwed = myDebts.reduce((t, d) => t + d.amount, 0)
   const totalOwedToMe = owedToMe.reduce((t, d) => t + d.amount, 0)
 
-  const trendWindow = sixMonthWindow(monthKey(trend.year, trend.month))
-
+  const trendWindow = trend.year === null
+    ? sixMonthWindow(monthKey(new Date().getFullYear(), new Date().getMonth()))
+    : sixMonthWindow(monthKey(trend.year, trend.month))
   return (
     <MainLayout title="Analytics">
       <div className="mx-auto max-w-5xl space-y-4">
+        {/* Load error: banner with retry */}
+        {loadError && (
+          <div
+            role="alert"
+            className="flex items-center gap-3 rounded-2xl border border-expense/30 bg-expense/10 px-4 py-3 text-sm text-expense"
+          >
+            <AlertTriangle size={18} className="shrink-0" />
+            <span className="min-w-0 flex-1">{loadError}</span>
+            <Button variant="secondary" onClick={retry} className="shrink-0">
+              Retry
+            </Button>
+          </div>
+        )}
+
+        {/* First load: skeleton pulse blocks in theme colors */}
+        {loading && transactions.length === 0 ? (
+          <div className="space-y-4" aria-label="Loading analytics" role="status">
+            <div className="h-20 animate-pulse rounded-card bg-primary-light/40" />
+            <div className="grid gap-4 lg:grid-cols-2">
+              <div className="h-72 animate-pulse rounded-card bg-primary-light/40" />
+              <div className="h-72 animate-pulse rounded-card bg-primary-light/40" />
+            </div>
+            <div className="h-72 animate-pulse rounded-card bg-primary-light/40" />
+          </div>
+        ) : (
+          <>
         {/* Summary strip: Year→Month pickers, All Time, then Showing */}
         <div className="rounded-card border border-primary-light/60 bg-white p-4 shadow-card">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
             <YearMonthPicker
+              years={years}
               year={year}
               month={month}
               onYear={setYear}
@@ -363,11 +439,12 @@ export default function Analytics() {
                 Monthly Trend (6 months)
               </span>
               <YearMonthPicker
+                years={years}
                 year={trend.year}
                 month={trend.month}
                 onYear={(y) => setTrend((t) => ({ ...t, year: y }))}
                 onMonth={(m) => setTrend((t) => ({ ...t, month: m }))}
-                startLabel="Starting month:"
+                startLabel="Ending month:"
               />
             </span>
           }
@@ -455,10 +532,10 @@ export default function Analytics() {
                       myDebts.map((d) => (
                         <p
                           key={d.groupName}
-                          className="flex justify-between text-xs text-ink/60"
+                          className="flex items-baseline justify-between gap-3 text-xs text-ink/60"
                         >
-                          <span>{d.groupName}</span>
-                          <span className="font-semibold">{formatCurrency(d.amount)}</span>
+                          <span className="min-w-0 flex-1 break-words">{d.groupName}</span>
+                          <span className="shrink-0 font-semibold">{formatCurrency(d.amount)}</span>
                         </p>
                       ))
                     )}
@@ -496,10 +573,10 @@ export default function Analytics() {
                       owedToMe.map((d) => (
                         <p
                           key={d.groupName}
-                          className="flex justify-between text-xs text-ink/60"
+                          className="flex items-baseline justify-between gap-3 text-xs text-ink/60"
                         >
-                          <span>{d.groupName}</span>
-                          <span className="font-semibold">{formatCurrency(d.amount)}</span>
+                          <span className="min-w-0 flex-1 break-words">{d.groupName}</span>
+                          <span className="shrink-0 font-semibold">{formatCurrency(d.amount)}</span>
                         </p>
                       ))
                     )}
@@ -509,6 +586,8 @@ export default function Analytics() {
             </div>
           </section>
         </div>
+          </>
+        )}
       </div>
     </MainLayout>
   )
