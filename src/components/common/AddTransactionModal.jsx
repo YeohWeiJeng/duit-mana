@@ -215,7 +215,7 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
         {/* Amount */}
         <div>
           <label htmlFor="tx-amount" className="mb-1 block text-sm font-medium text-ink/80">
-            Amount (RM)
+            {form.transaction_type === 'income' ? 'Amount received (RM)' : 'Amount (RM)'}
           </label>
           <input
             id="tx-amount"
@@ -344,7 +344,13 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
             type="text"
             value={form.title}
             onChange={(e) => setField('title', e.target.value)}
-            placeholder="e.g. Lunch at mamak"
+            placeholder={
+              form.transaction_type === 'income'
+                ? 'e.g. Monthly allowance'
+                : form.transaction_type === 'transfer'
+                  ? 'e.g. Top up eWallet'
+                  : 'e.g. Lunch at mamak'
+            }
             className={inputClass}
           />
         </div>
@@ -359,7 +365,13 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
             type="text"
             value={form.description}
             onChange={(e) => setField('description', e.target.value)}
-            placeholder="e.g. treated Ali for his birthday"
+            placeholder={
+              form.transaction_type === 'income'
+                ? 'e.g. from my weekend tuition class'
+                : form.transaction_type === 'transfer'
+                  ? "e.g. keep for next week's food"
+                  : 'e.g. treated Ali for his birthday'
+            }
             className={inputClass}
           />
           <p className="mt-1 text-xs text-ink/50">
@@ -367,8 +379,8 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
           </p>
         </div>
 
-        {/* Items — what exactly was bought (expense/income only) */}
-        {form.transaction_type !== 'transfer' && (
+        {/* Items — what exactly was bought (expenses only) */}
+        {form.transaction_type === 'expense' && (
           <div>
             <div className="mb-1 flex items-center justify-between">
               <span className="block text-sm font-medium text-ink/80">
@@ -447,7 +459,9 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
         )}
 
         {/* Date & time */}
-        <div className="grid grid-cols-2 gap-3">
+        {/* Date & time — merchant sits alongside for expenses only.
+            Income/transfer have no merchant or receipt. */}
+        <div className={form.transaction_type === 'expense' ? 'grid grid-cols-2 gap-3' : ''}>
           <div>
             <label htmlFor="tx-date" className="mb-1 block text-sm font-medium text-ink/80">
               Date & time
@@ -460,23 +474,25 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
               className={inputClass}
             />
           </div>
-          <div>
-            <label htmlFor="tx-merchant" className="mb-1 block text-sm font-medium text-ink/80">
-              Merchant (optional)
-            </label>
-            <input
-              id="tx-merchant"
-              type="text"
-              value={form.merchant}
-              onChange={(e) => setField('merchant', e.target.value)}
-              placeholder="e.g. KK Mart"
-              className={inputClass}
-            />
-          </div>
+          {form.transaction_type === 'expense' && (
+            <div>
+              <label htmlFor="tx-merchant" className="mb-1 block text-sm font-medium text-ink/80">
+                Merchant (optional)
+              </label>
+              <input
+                id="tx-merchant"
+                type="text"
+                value={form.merchant}
+                onChange={(e) => setField('merchant', e.target.value)}
+                placeholder="Where you spent, e.g. KK Mart"
+                className={inputClass}
+              />
+            </div>
+          )}
         </div>
 
-        {/* Receipt upload — deferred to the OCR stage */}
-        {!editing && (
+        {/* Receipt upload — deferred to the OCR stage; expenses only */}
+        {!editing && form.transaction_type === 'expense' && (
           <div>
             <label className="mb-1 block text-sm font-medium text-ink/80" htmlFor="tx-receipt">
               Receipt (optional)

@@ -21,6 +21,14 @@ import {
   Wallet,
 } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
+
+/** Current time as a datetime-local input value in the browser's
+    timezone (toISOString alone would give UTC — hours off for +08:00). */
+function nowLocalInput() {
+  const d = new Date()
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset())
+  return d.toISOString().slice(0, 16)
+}
 import Modal from '../../components/common/Modal'
 import ConfirmDialog from '../../components/common/ConfirmDialog'
 import Pagination from '../../components/common/Pagination'
@@ -1020,9 +1028,11 @@ export default function Profile() {
                   amount: Math.abs(adjustment).toFixed(2),
                   category_id: await findCategoryId(kind.cat, kind.type),
                   account_id: editingAccount.id,
-                  description: 'Balance adjustment (edited account)',
-                  date: new Date().toISOString().slice(0, 16),
-                  location: '',
+                  title: 'Balance adjustment',
+                  description: '',
+                  date: nowLocalInput(),
+                  merchant: '',
+                  items: [],
                 })
               }
               await reloadAccounts()
