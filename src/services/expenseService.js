@@ -18,7 +18,7 @@ export async function getTransactions(filters = {}) {
     .from('transactions')
     .select(
       `id, transaction_type, amount, title, description, items, transaction_date,
-       location, receipt_url, status, category_id, account_id, to_account_id,
+       merchant, receipt_url, status, category_id, account_id, to_account_id,
        categories ( id, name, icon ),
        account:accounts!transactions_account_id_fkey ( id, name, account_type ),
        to_account:accounts!transactions_to_account_id_fkey ( id, name )`
@@ -49,7 +49,7 @@ export async function getTransactions(filters = {}) {
     (t) =>
       (t.title ?? '').toLowerCase().includes(search) ||
       (t.description ?? '').toLowerCase().includes(search) ||
-      (t.location ?? '').toLowerCase().includes(search)
+      (t.merchant ?? '').toLowerCase().includes(search)
   )
 }
 
@@ -90,7 +90,7 @@ export function validateTransaction({ transaction_type, amount, category_id, acc
 }
 
 /** Shapes a form state object into a DB-ready row. Transfers never carry
-    a category, destination-less fields, location, receipt or items.
+    a category, destination-less fields, merchant, receipt or items.
     `title` is required; `description` is the optional user comment. */
 export function toTransactionRow(form) {
   const isTransfer = form.transaction_type === 'transfer'
@@ -103,7 +103,7 @@ export function toTransactionRow(form) {
     title: (form.title ?? '').trim(),
     description: (form.description ?? '').trim() || null,
     transaction_date: new Date(form.date).toISOString(),
-    location: isTransfer ? null : (form.location ?? '').trim() || null,
+    merchant: isTransfer ? null : (form.merchant ?? '').trim() || null,
     items: isTransfer
       ? []
       : (form.items ?? [])

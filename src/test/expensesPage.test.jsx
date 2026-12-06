@@ -98,6 +98,9 @@ function enriched(txs) {
     // queries match exactly one element).
     title: t.title ?? t.description,
     description: '',
+    // The mock predates the merchant rename: its location field now
+    // carries the merchant concept.
+    merchant: t.merchant ?? t.location,
     categories: categoriesData.find((c) => c.id === t.category_id) ?? null,
     accounts: accountsData.find((a) => a.id === t.account_id) ?? null,
     to_account: accountsData.find((a) => a.id === t.to_account_id) ?? null,
@@ -192,7 +195,7 @@ describe('Expenses list page', () => {
     expect(screen.queryByText('Nasi lemak + iced tea at Mamak')).not.toBeInTheDocument()
   })
 
-  it('searches by title and location', async () => {
+  it('searches by title and merchant', async () => {
     const user = userEvent.setup()
     render(withProviders(<Expenses />))
     await screen.findByText('Nasi lemak + iced tea at Mamak')

@@ -56,7 +56,7 @@ function formFrom(initial) {
     title: initial?.title ?? initial?.description ?? '',
     description: initial?.description ?? '',
     date,
-    location: initial?.location ?? '',
+    merchant: initial?.merchant ?? '',
     items: (initial?.items ?? []).map((i) => ({
       name: i.name ?? '',
       price: i.price ?? '',
@@ -461,14 +461,14 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
             />
           </div>
           <div>
-            <label htmlFor="tx-location" className="mb-1 block text-sm font-medium text-ink/80">
-              Location (optional)
+            <label htmlFor="tx-merchant" className="mb-1 block text-sm font-medium text-ink/80">
+              Merchant (optional)
             </label>
             <input
-              id="tx-location"
+              id="tx-merchant"
               type="text"
-              value={form.location}
-              onChange={(e) => setField('location', e.target.value)}
+              value={form.merchant}
+              onChange={(e) => setField('merchant', e.target.value)}
               placeholder="e.g. KK Mart"
               className={inputClass}
             />

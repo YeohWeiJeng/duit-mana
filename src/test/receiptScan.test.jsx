@@ -87,8 +87,10 @@ describe('ReceiptScan page', () => {
       () => expect(screen.getByLabelText('Total (RM)')).toBeInTheDocument(),
       { timeout: 5000 }
     )
-    expect(screen.getByLabelText('Merchant / description')).toHaveValue(
-      'Restoran Nasi Kandar Pulau'
+    // The sample receipt carries its own location; the merchant field
+    // shows it (merchant-based history).
+    expect(screen.getByLabelText(/Merchant/)).toHaveValue(
+      'Setapak, Kuala Lumpur'
     )
     expect(screen.getByLabelText('Total (RM)')).toHaveValue(18.5)
     expect(screen.getByText('Nasi kandar ayam')).toBeInTheDocument()
@@ -150,8 +152,17 @@ describe('ReceiptScan page', () => {
     // Landed on the Expenses page with the modal open and pre-filled
     expect(await screen.findByRole('dialog', { name: 'Add Transaction' })).toBeInTheDocument()
     expect(screen.getByLabelText('Amount (RM)')).toHaveValue(18.5)
+    // Title is a readable summary (merchant + first item); the merchant
+    // itself maps to the location field.
     expect(screen.getByLabelText('Title')).toHaveValue(
-      'Restoran Nasi Kandar Pulau'
+      'Restoran Nasi Kandar Pulau — Nasi kandar ayam'
+    )
+    expect(screen.getByLabelText(/Merchant/)).toHaveValue(
+      'Setapak, Kuala Lumpur'
+    )
+    // Title suggested from merchant + first item
+    expect(screen.getByLabelText('Title')).toHaveValue(
+      'Restoran Nasi Kandar Pulau — Nasi kandar ayam'
     )
     // The prefill is one-shot: closing and reopening starts blank
     await user.click(screen.getByRole('button', { name: 'Cancel' }))

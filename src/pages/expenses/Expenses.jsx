@@ -67,7 +67,7 @@ function TransactionRow({ tx, onEdit, onDelete }) {
     ? `Transfer · ${tx.account?.name ?? '—'} → ${tx.to_account?.name ?? '—'}`
     : `${tx.categories?.name ?? 'Uncategorised'} · ${
         tx.account?.name ?? '—'
-      }${tx.location ? ` · ${tx.location}` : ''}`
+      }${tx.merchant ? ` · ${tx.merchant}` : ''}`
 
   return (
     <li className="group px-4 py-3 transition hover:bg-primary-light/15">
@@ -273,7 +273,7 @@ export default function Expenses() {
           !query ||
           (t.title ?? '').toLowerCase().includes(query) ||
           (t.description ?? '').toLowerCase().includes(query) ||
-          (t.location ?? '').toLowerCase().includes(query)
+          (t.merchant ?? '').toLowerCase().includes(query)
       )
     if (sort === 'highest' || sort === 'lowest') {
       return [...result].sort((a, b) =>
@@ -314,7 +314,7 @@ export default function Expenses() {
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search description or location"
+              placeholder="Search title, comment or merchant"
               aria-label="Search transactions"
               className="w-full rounded-full border border-primary-light/80 bg-white py-2 pl-9 pr-4 text-sm text-ink placeholder-ink/40 outline-none transition focus:border-primary"
             />

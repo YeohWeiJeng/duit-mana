@@ -58,15 +58,15 @@ describe('toTransactionRow', () => {
       amount: '12.5',
       category_id: '3',
       account_id: 'acct-1',
-      description: '  Mamak lunch  ',
+      title: '  Mamak lunch  ',
       date: '2026-12-05T13:00',
-      location: 'Mamak Baiduri',
+      merchant: 'Mamak Baiduri',
     })
     expect(row.amount).toBe('12.50')
     expect(row.category_id).toBe(3)
     expect(row.to_account_id).toBeNull()
-    expect(row.description).toBe('Mamak lunch')
-    expect(row.location).toBe('Mamak Baiduri')
+    expect(row.title).toBe('Mamak lunch')
+    expect(row.merchant).toBe('Mamak Baiduri')
     expect(new Date(row.transaction_date).toISOString()).toBeTruthy()
   })
 
@@ -77,13 +77,13 @@ describe('toTransactionRow', () => {
       category_id: '',
       account_id: 'acct-1',
       to_account_id: 'acct-2',
-      description: 'Top up',
+      title: 'Top up',
       date: '2026-12-05T13:00',
-      location: '',
+      merchant: '',
     })
     expect(row.category_id).toBeNull()
     expect(row.to_account_id).toBe('acct-2')
-    expect(row.location).toBeNull()
+    expect(row.merchant).toBeNull()
   })
 })
 

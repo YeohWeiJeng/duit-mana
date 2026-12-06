@@ -29,10 +29,12 @@ function toPrefill(extraction) {
     amount: extraction.total,
     category_id: String(extraction.category_id),
     account_id: extraction.account_id,
-    title: extraction.merchant,
+    // The receipt's merchant line maps to the merchant field for
+    // merchant-based spending history.
+    title: extraction.title ?? extraction.merchant ?? '',
     description: '',
     date: extraction.date,
-    location: extraction.location,
+    merchant: extraction.merchant ?? '',
     items: extraction.items ?? [],
     receiptFile: extraction.receiptFile ?? null,
   }
@@ -95,11 +97,14 @@ export default function ReceiptScan() {
     })
     timersRef.current.push(
       setTimeout(() => {
+        const firstItem = receipt.items?.[0]?.name
         setExtraction({
-          merchant: receipt.merchant,
+          merchant: receipt.location || receipt.merchant,
+          title: firstItem
+            ? `${receipt.merchant} — ${firstItem}`
+            : receipt.merchant,
           total: receipt.total,
           date: date.toISOString().slice(0, 16),
-          location: receipt.location ?? '',
           items: receipt.items ?? [],
           category_id: '',
           account_id: '',
@@ -133,11 +138,17 @@ export default function ReceiptScan() {
           'Could not read this receipt clearly. Try a sharper, well-lit photo or fill the details in manually below.'
         )
       }
+      const firstItem = result.items?.[0]?.name
       setExtraction({
         merchant: result.merchant ?? '',
+        title: result.merchant
+          ? firstItem
+            ? `${result.merchant} — ${firstItem}`
+            : result.merchant
+          : '',
         total: result.total ?? '',
         date: result.date ?? nowLocal(),
-        location: '',
+        merchant: result.merchant ?? '',
         items: result.items ?? [],
         suggestedCategory: result.suggestedCategory,
         confidence: result.confidence,
@@ -376,20 +387,23 @@ export default function ReceiptScan() {
             >
               <div>
                 <label
-                  htmlFor="ex-merchant"
+                  htmlFor="ex-title"
                   className="mb-1 block text-sm font-medium text-ink/80"
                 >
-                  Merchant / description
+                  Title
                 </label>
                 <input
-                  id="ex-merchant"
+                  id="ex-title"
                   type="text"
-                  value={extraction.merchant}
+                  value={extraction.title ?? ''}
                   onChange={(e) =>
-                    setExtraction({ ...extraction, merchant: e.target.value })
+                    setExtraction({ ...extraction, title: e.target.value })
                   }
                   className={inputClass}
                 />
+                <p className="mt-1 text-xs text-ink/50">
+                  Suggested from the merchant and first item — edit freely.
+                </p>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -498,19 +512,19 @@ export default function ReceiptScan() {
 
               <div>
                 <label
-                  htmlFor="ex-location"
+                  htmlFor="ex-merchant-edit"
                   className="mb-1 block text-sm font-medium text-ink/80"
                 >
-                  Location (optional)
+                  Merchant
                 </label>
                 <input
-                  id="ex-location"
+                  id="ex-merchant-edit"
                   type="text"
-                  value={extraction.location}
+                  value={extraction.merchant}
                   onChange={(e) =>
-                    setExtraction({ ...extraction, location: e.target.value })
+                    setExtraction({ ...extraction, merchant: e.target.value })
                   }
-                  placeholder="e.g. the mall it came from"
+                  placeholder="e.g. Restoran Nasi Kandar Pulau"
                   className={inputClass}
                 />
               </div>
