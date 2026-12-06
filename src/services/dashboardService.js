@@ -65,9 +65,16 @@ export function toTransactionRow(form) {
     account_id: form.account_id,
     to_account_id:
       form.transaction_type === 'transfer' ? form.to_account_id : null,
-    description: (form.description ?? '').trim(),
+    title: (form.title ?? '').trim(),
+    description: (form.description ?? '').trim() || null,
     transaction_date: new Date(form.date).toISOString(),
-    location: (form.location ?? '').trim() || null,
+    merchant: (form.merchant ?? '').trim() || null,
+    items: (form.items ?? [])
+      .filter((i) => (i.name ?? '').trim() && Number(i.price) > 0)
+      .map((i) => ({
+        name: i.name.trim().slice(0, 120),
+        price: Number(Number(i.price).toFixed(2)),
+      })),
   }
 }
 

@@ -94,7 +94,7 @@ function RecentTransaction({ tx }) {
       </span>
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium text-ink">
-          {tx.description}
+          {tx.title ?? tx.description}
         </p>
         <p className="truncate text-xs text-ink/50">
           {isTransfer
@@ -407,7 +407,7 @@ export default function Dashboard() {
                 <p className="text-lg font-bold text-accent">{formatCurrency(totalOwed)}</p>
                 {myDebts.map((d) => (
                   <p key={d.groupName} className="flex items-baseline justify-between gap-3 text-xs text-ink/60">
-                    <span className="min-w-0 flex-1 break-words">{d.groupName}</span>
+                    <span className="min-w-0 flex-1 wrap-break-word">{d.groupName}</span>
                     <span className="shrink-0">{formatCurrency(d.amount)}</span>
                   </p>
                 ))}
@@ -417,7 +417,7 @@ export default function Dashboard() {
                 <p className="text-lg font-bold text-income">{formatCurrency(totalOwedToMe)}</p>
                 {owedToMe.map((d) => (
                   <p key={d.groupName} className="flex items-baseline justify-between gap-3 text-xs text-ink/60">
-                    <span className="min-w-0 flex-1 break-words">{d.groupName}</span>
+                    <span className="min-w-0 flex-1 wrap-break-word">{d.groupName}</span>
                     <span className="shrink-0">{formatCurrency(d.amount)}</span>
                   </p>
                 ))}

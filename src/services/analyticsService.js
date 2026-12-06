@@ -23,8 +23,8 @@ export async function getTransactions() {
   const { data, error } = await supabase
     .from('transactions')
     .select(
-      `id, transaction_type, amount, description, transaction_date,
-       location, receipt_url, status, category_id, account_id, to_account_id,
+      `id, transaction_type, amount, title, description, items, transaction_date,
+       merchant, receipt_url, status, category_id, account_id, to_account_id,
        category:categories ( name ),
        account:accounts!transactions_account_id_fkey ( name, account_type ),
        to_account:accounts!transactions_to_account_id_fkey ( name )`
