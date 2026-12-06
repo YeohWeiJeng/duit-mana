@@ -424,7 +424,7 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
                           return { ...f, items }
                         })
                       }
-                      className={`${inputClass} !w-24 shrink-0`}
+                      className={`${inputClass} w-24! shrink-0`}
                     />
                     <button
                       type="button"
