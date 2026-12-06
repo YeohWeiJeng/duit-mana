@@ -479,8 +479,12 @@ function AddAccountModal({ open, onClose, onSaved }) {
     analytics). */
 function EditAccountModal({ open, onClose, account, currentBalance, onSave }) {
   const [name, setName] = useState(account?.name ?? '')
+  // Round to 2 decimals — balance math accumulates binary float noise
+  // (e.g. -2.6500000000000057) that must never show in a money input.
   const [targetBalance, setTargetBalance] = useState(
-    currentBalance != null ? String(currentBalance) : ''
+    currentBalance != null
+      ? (Math.round(currentBalance * 100) / 100).toFixed(2)
+      : ''
   )
   const [error, setError] = useState('')
 
@@ -489,7 +493,8 @@ function EditAccountModal({ open, onClose, account, currentBalance, onSave }) {
   // (income if money was added, expense if removed) so the change is
   // visible in Expenses history and analytics — not silently swallowed
   // by an opening-balance edit.
-  const adjustment = Number(targetBalance) - (currentBalance ?? 0)
+  const adjustment =
+    Math.round((Number(targetBalance) - (currentBalance ?? 0)) * 100) / 100
 
   function submit(e) {
     e.preventDefault()
@@ -511,7 +516,9 @@ function EditAccountModal({ open, onClose, account, currentBalance, onSave }) {
     'w-full rounded-xl border border-primary-light bg-white px-4 py-2.5 text-sm text-ink outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20'
 
   const fmt = (v) => formatCurrency(Number(v ?? 0))
-  const diff = Number(targetBalance) - (currentBalance ?? 0)
+  const diff = Math.round(
+    (Number(targetBalance) - (currentBalance ?? 0)) * 100
+  ) / 100
 
   return (
     <Modal open={open} onClose={onClose} title="Edit Account" maxWidth="max-w-sm">
