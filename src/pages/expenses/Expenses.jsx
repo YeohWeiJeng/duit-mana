@@ -5,6 +5,7 @@ import {
   ScanLine,
   Search,
   ArrowDownUp,
+  ChevronDown,
   Pencil,
   Trash2,
 } from 'lucide-react'
@@ -53,12 +54,14 @@ function dateLabel(iso) {
 }
 
 function TransactionRow({ tx, onEdit, onDelete }) {
+  const [expanded, setExpanded] = useState(false)
   const isIncome = tx.transaction_type === 'income'
   const isTransfer = tx.transaction_type === 'transfer'
   const time = new Date(tx.transaction_date).toLocaleTimeString([], {
     hour: 'numeric',
     minute: '2-digit',
   })
+  const items = Array.isArray(tx.items) ? tx.items : []
 
   const subline = isTransfer
     ? `Transfer · ${tx.account?.name ?? '—'} → ${tx.to_account?.name ?? '—'}`
@@ -67,7 +70,8 @@ function TransactionRow({ tx, onEdit, onDelete }) {
       }${tx.location ? ` · ${tx.location}` : ''}`
 
   return (
-    <li className="group flex items-center gap-3 px-4 py-3 transition hover:bg-primary-light/15">
+    <li className="group px-4 py-3 transition hover:bg-primary-light/15">
+      <div className="flex items-center gap-3">
       <span
         className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${
           isIncome
@@ -80,7 +84,10 @@ function TransactionRow({ tx, onEdit, onDelete }) {
         {(isTransfer ? 'Transfer' : tx.categories?.name ?? '—').slice(0, 2).toUpperCase()}
       </span>
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium text-ink">{tx.description}</p>
+        <p className="truncate text-sm font-medium text-ink">{tx.title}</p>
+        {tx.description && (
+          <p className="truncate text-xs italic text-ink/50">{tx.description}</p>
+        )}
         <p className="truncate text-xs text-ink/50">{subline}</p>
       </div>
       <div className="text-right">
@@ -95,10 +102,24 @@ function TransactionRow({ tx, onEdit, onDelete }) {
         <p className="text-xs text-ink/40">{time}</p>
       </div>
       <div className="flex shrink-0 gap-1 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
+        {items.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+            aria-label={`${expanded ? 'Hide' : 'Show'} items for ${tx.title}`}
+            className="rounded-lg p-1.5 text-ink/40 hover:bg-primary-light/40 hover:text-ink"
+          >
+            <ChevronDown
+              size={15}
+              className={`transition-transform ${expanded ? 'rotate-180' : ''}`}
+            />
+          </button>
+        )}
         <button
           type="button"
           onClick={() => onEdit(tx)}
-          aria-label={`Edit ${tx.description}`}
+          aria-label={`Edit ${tx.title}`}
           className="rounded-lg p-1.5 text-ink/40 hover:bg-primary-light/40 hover:text-ink"
         >
           <Pencil size={15} />
@@ -106,12 +127,31 @@ function TransactionRow({ tx, onEdit, onDelete }) {
         <button
           type="button"
           onClick={() => onDelete(tx)}
-          aria-label={`Delete ${tx.description}`}
+          aria-label={`Delete ${tx.title}`}
           className="rounded-lg p-1.5 text-ink/40 hover:bg-expense/10 hover:text-expense"
         >
           <Trash2 size={15} />
         </button>
       </div>
+      </div>
+      {expanded && items.length > 0 && (
+        <ul
+          aria-label={`Items in ${tx.title}`}
+          className="mt-2 ml-13 divide-y divide-primary-light/40 rounded-xl border border-primary-light/60 bg-white"
+        >
+          {items.map((item, i) => (
+            <li
+              key={`${item.name}-${i}`}
+              className="flex items-center justify-between px-3 py-1.5 text-xs"
+            >
+              <span className="text-ink">{item.name}</span>
+              <span className="font-medium text-ink/60">
+                {formatCurrency(Number(item.price))}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
     </li>
   )
 }
@@ -231,6 +271,7 @@ export default function Expenses() {
       .filter(
         (t) =>
           !query ||
+          (t.title ?? '').toLowerCase().includes(query) ||
           (t.description ?? '').toLowerCase().includes(query) ||
           (t.location ?? '').toLowerCase().includes(query)
       )
@@ -477,7 +518,7 @@ export default function Expenses() {
         <ConfirmDialog
           open={!!deletingTx}
           title="Delete transaction?"
-          message={`"${deletingTx?.description ?? ''}" will be removed from your history. This cannot be undone.`}
+          message={`"${deletingTx?.title ?? ''}" will be removed from your history. This cannot be undone.`}
           confirmLabel="Delete"
           onClose={() => setDeletingTx(null)}
           onConfirm={confirmDelete}

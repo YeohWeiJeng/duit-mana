@@ -64,7 +64,7 @@ vi.mock('../services/dashboardService', async (importOriginal) => ({
 }))
 
 beforeEach(() => {
-  getTransactions.mockReset().mockResolvedValue(mockTransactions)
+  getTransactions.mockReset().mockResolvedValue(enriched(mockTransactions))
   getAccounts.mockReset().mockResolvedValue(accountsData)
   getCategories.mockReset().mockResolvedValue(categoriesData)
   voidTransaction.mockReset().mockResolvedValue()
@@ -93,6 +93,11 @@ function withProviders(ui, initialEntries = ['/expenses']) {
 function enriched(txs) {
   return txs.map((t) => ({
     ...t,
+    // The mock predates the title/description split: its description
+    // doubles as the required title now (drop the duplicate so text
+    // queries match exactly one element).
+    title: t.title ?? t.description,
+    description: '',
     categories: categoriesData.find((c) => c.id === t.category_id) ?? null,
     accounts: accountsData.find((a) => a.id === t.account_id) ?? null,
     to_account: accountsData.find((a) => a.id === t.to_account_id) ?? null,
@@ -187,12 +192,12 @@ describe('Expenses list page', () => {
     expect(screen.queryByText('Nasi lemak + iced tea at Mamak')).not.toBeInTheDocument()
   })
 
-  it('searches by description and location', async () => {
+  it('searches by title and location', async () => {
     const user = userEvent.setup()
     render(withProviders(<Expenses />))
     await screen.findByText('Nasi lemak + iced tea at Mamak')
 
-    await user.type(screen.getByLabelText('Search transactions'), 'mamak')
+    await user.type(screen.getByLabelText('Search transactions'), 'nasi lemak')
     expect(screen.getByText('Nasi lemak + iced tea at Mamak')).toBeInTheDocument()
     expect(screen.queryByText('Weekly allowance')).not.toBeInTheDocument()
 
@@ -279,11 +284,31 @@ describe('AddTransactionModal', () => {
 
     await user.click(screen.getByRole('button', { name: 'Transfer' }))
     await user.type(screen.getByLabelText('Amount (RM)'), '50')
+    await user.type(screen.getByLabelText('Title'), 'Move money')
     await user.selectOptions(screen.getByLabelText('From'), accounts(0))
     await user.selectOptions(screen.getByLabelText('To'), accounts(0))
 
     await user.click(screen.getByRole('button', { name: 'Save Transaction' }))
     expect(screen.getByRole('alert')).toHaveTextContent(/different account/i)
+  })
+
+  it('requires a title before saving', async () => {
+    const user = userEvent.setup()
+    const onClose = vi.fn()
+    render(<AddTransactionModal open onClose={onClose} />)
+    await screen.findByLabelText('Account')
+
+    await user.type(screen.getByLabelText('Amount (RM)'), '12.50')
+    await user.selectOptions(
+      screen.getByLabelText('Category'),
+      screen.getByRole('option', { name: 'Food & Drinks' }).value
+    )
+    const accountSelect = screen.getByLabelText('Account')
+    await user.selectOptions(accountSelect, within(accountSelect).getAllByRole('option')[1].value)
+
+    await user.click(screen.getByRole('button', { name: 'Save Transaction' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(/enter a title/i)
+    expect(onClose).not.toHaveBeenCalled()
   })
 
   it('accepts a valid expense submission and closes', async () => {
@@ -300,7 +325,8 @@ describe('AddTransactionModal', () => {
     const accountSelect = screen.getByLabelText('Account')
     const firstOption = within(accountSelect).getAllByRole('option')[1]
     await user.selectOptions(accountSelect, firstOption.value)
-    await user.type(screen.getByLabelText('Description'), 'Test lunch')
+    await user.type(screen.getByLabelText('Title'), 'Test lunch')
+    await user.type(screen.getByLabelText(/Description/), 'a birthday treat')
 
     await user.click(screen.getByRole('button', { name: 'Save Transaction' }))
     await waitFor(() => expect(onClose).toHaveBeenCalled())

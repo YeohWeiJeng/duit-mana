@@ -6,6 +6,7 @@ describe('validateTransaction', () => {
   const base = {
     transaction_type: 'expense',
     amount: '12.50',
+    title: 'Mamak lunch',
     category_id: '1',
     account_id: 'acct-1',
     to_account_id: '',
@@ -20,6 +21,11 @@ describe('validateTransaction', () => {
     expect(validateTransaction({ ...base, amount: '-5' })).toMatch(/valid amount/)
     expect(validateTransaction({ ...base, amount: 'abc' })).toMatch(/valid amount/)
     expect(validateTransaction({ ...base, amount: '' })).toMatch(/valid amount/)
+  })
+
+  it('rejects a missing title', () => {
+    expect(validateTransaction({ ...base, title: '' })).toMatch(/enter a title/)
+    expect(validateTransaction({ ...base, title: '   ' })).toMatch(/enter a title/)
   })
 
   it('rejects a missing account', () => {

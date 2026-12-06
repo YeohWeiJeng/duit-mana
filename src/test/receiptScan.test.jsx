@@ -150,7 +150,7 @@ describe('ReceiptScan page', () => {
     // Landed on the Expenses page with the modal open and pre-filled
     expect(await screen.findByRole('dialog', { name: 'Add Transaction' })).toBeInTheDocument()
     expect(screen.getByLabelText('Amount (RM)')).toHaveValue(18.5)
-    expect(screen.getByLabelText('Description')).toHaveValue(
+    expect(screen.getByLabelText('Title')).toHaveValue(
       'Restoran Nasi Kandar Pulau'
     )
     // The prefill is one-shot: closing and reopening starts blank

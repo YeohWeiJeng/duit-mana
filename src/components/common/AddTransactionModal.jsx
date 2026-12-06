@@ -38,9 +38,14 @@ function formFrom(initial) {
     category_id: initial?.category_id ?? '',
     account_id: initial?.account_id ?? '',
     to_account_id: initial?.to_account_id ?? '',
+    title: initial?.title ?? '',
     description: initial?.description ?? '',
     date: initial?.date ?? nowLocal(),
     location: initial?.location ?? '',
+    items: (initial?.items ?? []).map((i) => ({
+      name: i.name ?? '',
+      price: i.price ?? '',
+    })),
   }
 }
 
@@ -89,6 +94,21 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
     () => categories.filter((c) => c.transaction_type === form.transaction_type),
     [categories, form.transaction_type]
   )
+
+  // Auto-sum helpers for the items list. Only valid items count; sums are
+  // rounded to 2 decimals so float noise never leaks into the total.
+  const validItems = (form.items ?? []).filter(
+    (i) => (i.name ?? '').trim() && Number(i.price) > 0
+  )
+  const hasValidItems = validItems.length > 0
+  const itemsSum =
+    Math.round(
+      validItems.reduce((sum, i) => sum + Number(i.price), 0) * 100
+    ) / 100
+  const amountMatchesSum =
+    hasValidItems &&
+    form.amount !== '' &&
+    Math.abs(Number(form.amount) - itemsSum) < 0.005
 
   async function handleSubmit(e) {
     e.preventDefault()
@@ -192,6 +212,28 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
             placeholder="0.00"
             className={inputClass}
           />
+          {/* Auto-sum: when items are listed, one tap fills the total
+              with their sum (rounded to 2 decimals to avoid float noise). */}
+          {hasValidItems && (
+            <div className="mt-1 flex items-center justify-between text-xs">
+              <span className="text-ink/50">
+                Items add up to{' '}
+                <span className="font-semibold text-ink/70">
+                  RM {itemsSum.toFixed(2)}
+                </span>
+                {amountMatchesSum && <span> ✓ matches the amount</span>}
+              </span>
+              {!amountMatchesSum && (
+                <button
+                  type="button"
+                  onClick={() => setField('amount', itemsSum.toFixed(2))}
+                  className="font-semibold text-primary underline hover:text-primary/80"
+                >
+                  Use as total
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Category — expenses and income only */}
@@ -277,20 +319,117 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
           </div>
         )}
 
-        {/* Description */}
+        {/* Title — required short label */}
+        <div>
+          <label htmlFor="tx-title" className="mb-1 block text-sm font-medium text-ink/80">
+            Title
+          </label>
+          <input
+            id="tx-title"
+            type="text"
+            value={form.title}
+            onChange={(e) => setField('title', e.target.value)}
+            placeholder="e.g. Lunch at mamak"
+            className={inputClass}
+          />
+        </div>
+
+        {/* Description — optional comment */}
         <div>
           <label htmlFor="tx-description" className="mb-1 block text-sm font-medium text-ink/80">
-            Description
+            Description <span className="text-xs font-normal text-ink/50">(optional)</span>
           </label>
           <input
             id="tx-description"
             type="text"
             value={form.description}
             onChange={(e) => setField('description', e.target.value)}
-            placeholder="e.g. Lunch at mamak"
+            placeholder="e.g. treated Ali for his birthday"
             className={inputClass}
           />
+          <p className="mt-1 text-xs text-ink/50">
+            Any extra note you want to remember about it.
+          </p>
         </div>
+
+        {/* Items — what exactly was bought (expense/income only) */}
+        {form.transaction_type !== 'transfer' && (
+          <div>
+            <div className="mb-1 flex items-center justify-between">
+              <span className="block text-sm font-medium text-ink/80">
+                Items <span className="text-xs font-normal text-ink/50">(optional)</span>
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setForm((f) => ({
+                    ...f,
+                    items: [...f.items, { name: '', price: '' }],
+                  }))
+                }
+                className="rounded-full border border-primary-light px-2.5 py-0.5 text-xs font-semibold text-primary transition hover:bg-primary-light/30"
+              >
+                + Add item
+              </button>
+            </div>
+            {form.items.length === 0 ? (
+              <p className="rounded-xl bg-primary-light/10 px-3 py-2 text-xs text-ink/50">
+                No items listed — add what you bought if you want the
+                receipt-level detail.
+              </p>
+            ) : (
+              <ul className="space-y-2">
+                {form.items.map((item, idx) => (
+                  <li key={idx} className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={item.name}
+                      aria-label={`Item ${idx + 1} name`}
+                      placeholder="Item name"
+                      onChange={(e) =>
+                        setForm((f) => {
+                          const items = [...f.items]
+                          items[idx] = { ...items[idx], name: e.target.value }
+                          return { ...f, items }
+                        })
+                      }
+                      className={`${inputClass} !w-auto min-w-0 flex-1`}
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={item.price}
+                      aria-label={`Item ${idx + 1} price (RM)`}
+                      placeholder="0.00"
+                      onChange={(e) =>
+                        setForm((f) => {
+                          const items = [...f.items]
+                          items[idx] = { ...items[idx], price: e.target.value }
+                          return { ...f, items }
+                        })
+                      }
+                      className={`${inputClass} !w-24 shrink-0`}
+                    />
+                    <button
+                      type="button"
+                      aria-label={`Remove item ${idx + 1}`}
+                      onClick={() =>
+                        setForm((f) => ({
+                          ...f,
+                          items: f.items.filter((_, i) => i !== idx),
+                        }))
+                      }
+                      className="shrink-0 rounded-lg p-1.5 text-ink/40 transition hover:bg-expense/10 hover:text-expense"
+                    >
+                      ×
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
 
         {/* Date & time */}
         <div className="grid grid-cols-2 gap-3">

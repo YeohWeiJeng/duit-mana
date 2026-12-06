@@ -29,9 +29,11 @@ function toPrefill(extraction) {
     amount: extraction.total,
     category_id: String(extraction.category_id),
     account_id: extraction.account_id,
-    description: extraction.merchant,
+    title: extraction.merchant,
+    description: '',
     date: extraction.date,
     location: extraction.location,
+    items: extraction.items ?? [],
     receiptFile: extraction.receiptFile ?? null,
   }
 }

@@ -17,7 +17,7 @@ export async function getTransactions(filters = {}) {
   let query = supabase
     .from('transactions')
     .select(
-      `id, transaction_type, amount, description, transaction_date,
+      `id, transaction_type, amount, title, description, items, transaction_date,
        location, receipt_url, status, category_id, account_id, to_account_id,
        categories ( id, name, icon ),
        account:accounts!transactions_account_id_fkey ( id, name, account_type ),
@@ -47,6 +47,7 @@ export async function getTransactions(filters = {}) {
   if (!search) return rows
   return rows.filter(
     (t) =>
+      (t.title ?? '').toLowerCase().includes(search) ||
       (t.description ?? '').toLowerCase().includes(search) ||
       (t.location ?? '').toLowerCase().includes(search)
   )
@@ -68,10 +69,13 @@ export async function getCategories() {
  * transfers have a different destination account and no category;
  * expense/income have a category and no destination.
  */
-export function validateTransaction({ transaction_type, amount, category_id, account_id, to_account_id }) {
+export function validateTransaction({ transaction_type, amount, category_id, account_id, to_account_id, title }) {
   const value = Number(amount)
   if (!amount || Number.isNaN(value) || value <= 0) {
     return 'Please enter a valid amount.'
+  }
+  if (!(title ?? '').trim()) {
+    return 'Please enter a title.'
   }
   if (!account_id) return 'Please pick an account.'
   if (transaction_type === 'transfer') {
@@ -85,19 +89,29 @@ export function validateTransaction({ transaction_type, amount, category_id, acc
   return null
 }
 
-/** Shapes a form state object into a DB-ready row. */
+/** Shapes a form state object into a DB-ready row. Transfers never carry
+    a category, destination-less fields, location, receipt or items.
+    `title` is required; `description` is the optional user comment. */
 export function toTransactionRow(form) {
+  const isTransfer = form.transaction_type === 'transfer'
   return {
     transaction_type: form.transaction_type,
     amount: Number(form.amount).toFixed(2),
-    category_id:
-      form.transaction_type === 'transfer' ? null : Number(form.category_id),
+    category_id: isTransfer ? null : Number(form.category_id),
     account_id: form.account_id,
-    to_account_id:
-      form.transaction_type === 'transfer' ? form.to_account_id : null,
-    description: (form.description ?? '').trim(),
+    to_account_id: isTransfer ? form.to_account_id : null,
+    title: (form.title ?? '').trim(),
+    description: (form.description ?? '').trim() || null,
     transaction_date: new Date(form.date).toISOString(),
-    location: (form.location ?? '').trim() || null,
+    location: isTransfer ? null : (form.location ?? '').trim() || null,
+    items: isTransfer
+      ? []
+      : (form.items ?? [])
+          .filter((i) => (i.name ?? '').trim() && Number(i.price) > 0)
+          .map((i) => ({
+            name: i.name.trim().slice(0, 120),
+            price: Number(Number(i.price).toFixed(2)),
+          })),
   }
 }
 
