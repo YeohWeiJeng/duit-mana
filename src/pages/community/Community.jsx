@@ -1,35 +1,34 @@
 /**
- * Community feed — demo-only social module. A composer at the top adds a
- * post to a local (in-memory) list; posts support like toggling, expanding
- * the comment list, and commenting. Amounts are hidden for posts flagged
- * hide_amount. The backend phase swaps the local state for Supabase reads
- * and inserts.
+ * Community feed. Live (Supabase): own + friends' posts, newest first
+ * (Step 4), and real post creation with the user's actual transactions
+ * (Step 5). Likes/comments stay local until Steps 6/7.
  */
-import { useEffect, useState } from 'react'
-import { Check, Heart, Lock, MessageCircle, Search, Send, Share2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Camera, Check, Heart, ImagePlus, Loader2, Lock, MessageCircle, Search, Send, Share2, X } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
 import Modal from '../../components/common/Modal'
+import ConfirmDialog from '../../components/common/ConfirmDialog'
+import Toast from '../../components/common/Toast'
 import Button from '../../components/common/Button'
 import { Avatar } from '../../components/common/Navbar'
 import { useFab } from '../../components/common/FabContext'
-import { mockProfile, mockTransactions } from '../../data/mock'
-import { getPosts, subscribe, addPost } from '../../data/mock/postStore'
-import accounts from '../../data/mock/accounts.json'
-import categories from '../../data/mock/categories.json'
+import { useAuth } from '../../contexts/AuthContext'
+import {
+  getFeedPosts,
+  getRecentTransactionsForPost,
+  createPost,
+  updatePost,
+  uploadPostImage,
+  deletePostImage,
+  extractStoragePathFromUrl,
+  togglePostLike,
+  getPostComments,
+  addPostComment,
+} from '../../services/socialService'
+import { mockProfile } from '../../data/mock'
 import { formatCurrency } from '../../utils/formatCurrency'
 
 const ME = mockProfile[0]
-
-/** The user's recent expenses offered for attaching to a post (demo),
-    joined with category/account display names. */
-const MY_EXPENSES = mockTransactions
-  .filter((t) => t.transaction_type === 'expense')
-  .sort((a, b) => new Date(b.transaction_date) - new Date(a.transaction_date))
-  .map((t) => ({
-    ...t,
-    category_name: categories.find((c) => c.id === t.category_id)?.name ?? 'Uncategorised',
-    account_name: accounts.find((a) => a.id === t.account_id)?.name ?? '—',
-  }))
 
 const RECENT_LIMIT = 5
 
@@ -44,22 +43,343 @@ function timeAgo(iso) {
   return `${days}d ago`
 }
 
-function PostCard({ post }) {
-  const [liked, setLiked] = useState(false)
+/** Displays a post's photo with a graceful fallback if the browser can't
+    decode it (e.g. HEIC on desktop Chrome). */
+function PostImage({ post, className = 'mt-3 max-h-96 w-full rounded-xl object-cover' }) {
+  const [failed, setFailed] = useState(false)
+
+  if (!post.image_url) return null
+
+  if (failed) {
+    return (
+      <div
+        role="img"
+        aria-label={`Photo attached by ${post.author_name} (preview unavailable)`}
+        className={`${className} flex items-center justify-center rounded-xl bg-primary-light/25 py-6 text-xs text-ink/50`}
+      >
+        Photo attached — preview unavailable in this browser
+      </div>
+    )
+  }
+
+  return (
+    <img
+      src={post.image_url}
+      alt={`Photo attached by ${post.author_name}`}
+      loading="lazy"
+      onError={() => setFailed(true)}
+      className={className}
+    />
+  )
+}
+
+/** Author-only modal for changing or removing a post's photo. The parent
+    runs the upload + updatePost + refresh behind the confirm dialog's
+    spinner and reports success via toast. */
+function EditPhotoModal({
+  open,
+  onClose,
+  post,
+  onSaveRequest, // (change: {file: File|null, previewUrl: string|null}) => void
+}) {
+  const [photoError, setPhotoError] = useState(null)
+  const [pendingFile, setPendingFile] = useState(null)
+  const [pendingPreview, setPendingPreview] = useState(null) // null = keep current
+  // pendingPreview: null = keep current photo, '' = remove it, else = blob URL
+  const removeRequested = pendingPreview === '' && !!post.image_url
+  // While a removal is pending, still show the current photo (the hint
+  // explains it will be removed on Save).
+  const previewSrc =
+    pendingPreview === null || pendingPreview === '' ? post.image_url : pendingPreview
+  const galleryInputRef = useRef(null)
+  const cameraInputRef = useRef(null)
+
+  useEffect(() => {
+    return () => {
+      if (pendingPreview && pendingPreview.startsWith('blob:')) {
+        URL.revokeObjectURL(pendingPreview)
+      }
+    }
+  }, [pendingPreview])
+
+  // Reset the pending change when the modal closes (event-driven, not an
+  // effect reacting to `open`, to avoid cascading renders).
+  function handleClose() {
+    if (pendingPreview && pendingPreview.startsWith('blob:')) {
+      URL.revokeObjectURL(pendingPreview)
+    }
+    setPendingFile(null)
+    setPendingPreview(null)
+    setPhotoError(null)
+    onClose?.()
+  }
+
+  function selectPhoto(file) {
+    setPhotoError(null)
+    if (!file) return
+    if (!file.type || (!file.type.startsWith('image/') && !/\.(heic|heif)$/i.test(file.name))) {
+      setPhotoError('Please choose an image file (JPG, PNG, GIF or WebP).')
+      return
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setPhotoError('Photo must be 10 MB or smaller.')
+      return
+    }
+    if (pendingPreview && pendingPreview.startsWith('blob:')) {
+      URL.revokeObjectURL(pendingPreview)
+    }
+    setPendingFile(file)
+    setPendingPreview(URL.createObjectURL(file))
+  }
+
+  function clearPending() {
+    if (pendingPreview && pendingPreview.startsWith('blob:')) {
+      URL.revokeObjectURL(pendingPreview)
+    }
+    setPendingFile(null)
+    setPendingPreview(null) // back to "keep current"
+    if (galleryInputRef.current) galleryInputRef.current.value = ''
+    if (cameraInputRef.current) cameraInputRef.current.value = ''
+  }
+
+  const hasChange = removeRequested || pendingFile !== null
+
+  return (
+    <Modal open={open} onClose={handleClose} title="Edit Photo" maxWidth="max-w-md">
+      <div className="space-y-4">
+        {photoError && (
+          <p role="alert" className="rounded-xl bg-expense/10 px-3 py-2 text-xs text-expense">
+            {photoError}
+          </p>
+        )}
+
+        {previewSrc ? (
+          <div className="space-y-2">
+            <div className="relative overflow-hidden rounded-2xl border border-primary-light">
+              <img src={previewSrc} alt="Current or pending photo" className="max-h-64 w-full object-cover" />
+              {pendingFile && pendingPreview && (
+                <button
+                  type="button"
+                  aria-label="Clear pending photo"
+                  onClick={clearPending}
+                  className="absolute right-2 top-2 flex h-9 w-9 items-center justify-center rounded-full bg-ink/60 text-white backdrop-blur transition hover:bg-ink/80"
+                >
+                  <X size={18} />
+                </button>
+              )}
+            </div>
+            <p className="text-xs text-ink/50">
+              {removeRequested
+                ? 'Photo will be removed when you Save.'
+                : pendingFile
+                  ? 'New photo selected — Save to apply.'
+                  : 'Current photo — pick a new one below or remove it.'}
+            </p>
+          </div>
+        ) : (
+          <p className="text-sm text-ink/50">This post has no photo yet — add one below.</p>
+        )}
+
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            className="flex-1"
+            onClick={() => galleryInputRef.current?.click()}
+          >
+            <ImagePlus size={16} />
+            Choose from Gallery
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            className="flex-1"
+            onClick={() => cameraInputRef.current?.click()}
+          >
+            <Camera size={16} />
+            Retake Photo
+          </Button>
+          {post.image_url && (
+            <Button
+              type="button"
+              variant="secondary"
+              className="flex-1"
+              onClick={() => {
+                if (pendingPreview && pendingPreview.startsWith('blob:')) {
+                  URL.revokeObjectURL(pendingPreview)
+                }
+                setPendingFile(null)
+                setPendingPreview('') // "" marks removal (null = keep)
+              }}
+            >
+              <X size={16} />
+              Remove Photo
+            </Button>
+          )}
+          <input
+            ref={galleryInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            aria-label="Choose photo from gallery"
+            onChange={(e) => selectPhoto(e.target.files?.[0])}
+          />
+          <input
+            ref={cameraInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            aria-label="Take a photo"
+            onChange={(e) => selectPhoto(e.target.files?.[0])}
+          />
+        </div>
+
+        <div className="flex gap-2 pt-1">
+          <Button type="button" variant="secondary" className="flex-1" onClick={handleClose}>
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            className="flex-1"
+            disabled={!hasChange}
+            onClick={() => onSaveRequest({ file: pendingFile, previewUrl: pendingPreview })}
+          >
+            Save
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+function PostCard({ post, currentUserId, onCommentAdded, onPhotoChanged }) {
+  // Step 6: real likes. `post.liked`/`post.like_count` come from Supabase
+  // (getFeedPosts). Local state mirrors them so the optimistic toggle can
+  // update instantly and roll back if the server rejects it.
+  const [liked, setLiked] = useState(!!post.liked)
+  const [likeCount, setLikeCount] = useState(post.like_count)
+  const [likeBusy, setLikeBusy] = useState(false)
+  const [likeError, setLikeError] = useState(null)
+  // Step 7: real comments, lazily loaded on first expand.
+  // comments === null → not loaded yet; [] → loaded, none exist.
   const [showComments, setShowComments] = useState(false)
-  const [comments, setComments] = useState(post.comments ?? [])
+  const [comments, setComments] = useState(null)
+  const [commentsError, setCommentsError] = useState(null)
+  const [commentBusy, setCommentBusy] = useState(false)
   const [commentDraft, setCommentDraft] = useState('')
+  // Local count tracks the DB's comment_count plus this session's additions.
+  const [commentCount, setCommentCount] = useState(post.comment_count)
 
-  const likeCount = post.like_count + (liked ? 1 : 0)
+  // Author-only photo editing (Pass 2 #2)
+  const isAuthor = !!currentUserId && post.author_id === currentUserId
+  const [editPhotoOpen, setEditPhotoOpen] = useState(false)
+  const [photoConfirm, setPhotoConfirm] = useState(null) // pending {file, previewUrl}
+  const [photoBusy, setPhotoBusy] = useState(false)
+  const [photoError, setPhotoError] = useState(null)
 
-  function addComment(e) {
+  async function savePhotoChange() {
+    setPhotoBusy(true)
+    setPhotoError(null)
+    const change = photoConfirm
+
+    // Replace/add: upload the new file first
+    let newUrl = undefined
+    let uploadedPath = null
+    if (change.file) {
+      const { data, error: uploadError } = await uploadPostImage(currentUserId, change.file)
+      // Abort on ANY failure or malformed result — never drop the photo
+      // silently.
+      if (uploadError || !data?.publicUrl) {
+        if (data?.path) await deletePostImage(data.path)
+        setPhotoBusy(false)
+        setPhotoError(uploadError ?? { message: 'Photo upload failed — please try again.' })
+        setPhotoConfirm(null)
+        return
+      }
+      newUrl = data.publicUrl
+      uploadedPath = data.path
+    } else if (change.previewUrl === '') {
+      newUrl = null // explicit removal
+    }
+
+    const { error } = await updatePost(post.id, currentUserId, {
+      content: post.content,
+      transactionId: post.transaction_id,
+      hideAmount: post.hide_amount,
+      imageUrl: newUrl,
+    })
+    if (error) {
+      if (uploadedPath) await deletePostImage(uploadedPath) // no orphans
+      setPhotoBusy(false)
+      setPhotoError(error)
+      setPhotoConfirm(null)
+      return
+    }
+
+    // The DB row is updated — best-effort delete the replaced old file
+    if (change.previewUrl !== null && post.image_url) {
+      const oldPath = extractStoragePathFromUrl(post.image_url)
+      if (oldPath) await deletePostImage(oldPath)
+    }
+
+    setPhotoBusy(false)
+    setPhotoConfirm(null)
+    setEditPhotoOpen(false)
+    onPhotoChanged?.(newUrl === null ? 'Post photo removed' : 'Post photo updated')
+  }
+
+  async function toggleComments() {
+    const next = !showComments
+    setShowComments(next)
+    if (next && comments === null) {
+      const { data, error } = await getPostComments(post.id)
+      if (error) setCommentsError(error)
+      else {
+        setComments(data)
+        setCommentCount(Math.max(data.length, post.comment_count))
+      }
+    }
+  }
+
+  async function addComment(e) {
     e.preventDefault()
-    if (!commentDraft.trim()) return
-    setComments([
-      ...comments,
-      { author_name: ME.full_name, content: commentDraft.trim() },
-    ])
+    const text = commentDraft.trim()
+    if (!text || commentBusy) return
+    setCommentBusy(true)
+    setCommentsError(null)
+    const { data, error } = await addPostComment(post.id, currentUserId, text)
+    setCommentBusy(false)
+    if (error) {
+      setCommentsError(error) // typed text is kept for retry
+      return
+    }
+    setComments((current) => [...(current ?? []), data])
+    setCommentCount((c) => c + 1)
     setCommentDraft('')
+    onCommentAdded?.() // parent shows the "Comment added" toast
+  }
+
+  async function toggleLike() {
+    if (likeBusy) return // in-flight guard: no double-fire spam
+    setLikeBusy(true)
+    setLikeError(null)
+
+    // Optimistic update: flip immediately, adjust count to match.
+    const nextLiked = !liked
+    setLiked(nextLiked)
+    setLikeCount((c) => c + (nextLiked ? 1 : -1))
+
+    // `liked` (the state BEFORE this click) tells the service which
+    // action to take: insert a like vs delete the existing one.
+    const { error } = await togglePostLike(post.id, currentUserId, liked)
+    setLikeBusy(false)
+    if (error) {
+      // Rollback: restore the pre-click state and surface the error.
+      setLiked(!nextLiked)
+      setLikeCount((c) => c + (nextLiked ? -1 : 1))
+      setLikeError(error)
+    }
   }
 
   return (
@@ -73,9 +393,25 @@ function PostCard({ post }) {
           <p className="truncate text-sm font-semibold text-ink">{post.author_name}</p>
           <p className="text-xs text-ink/50">{timeAgo(post.created_at)}</p>
         </div>
+        {isAuthor && (
+          <button
+            type="button"
+            aria-label="Edit photo"
+            title="Edit photo"
+            onClick={() => setEditPhotoOpen(true)}
+            className="ml-auto flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-ink/40 transition hover:bg-primary-light/30 hover:text-primary"
+          >
+            <Camera size={16} />
+          </button>
+        )}
       </div>
 
       <p className="mt-3 text-sm leading-relaxed text-ink">{post.content}</p>
+
+      {/* Attached photo: responsive width, capped height so tall phone
+          photos don't dominate the card, lazy-loaded, with a graceful
+          fallback if the browser can't decode it (HEIC on desktop). */}
+      <PostImage post={post} />
 
       {/* Attached transaction amount, unless the author chose to hide it */}
       {post.transaction_id && !post.hide_amount && (
@@ -94,22 +430,34 @@ function PostCard({ post }) {
         <button
           type="button"
           aria-pressed={liked}
-          onClick={() => setLiked((v) => !v)}
-          className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium transition hover:bg-accent/10 ${
+          aria-label={liked ? 'Unlike post' : 'Like post'}
+          disabled={likeBusy}
+          onClick={toggleLike}
+          className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium transition hover:bg-accent/10 disabled:cursor-not-allowed disabled:opacity-60 ${
             liked ? 'text-accent' : 'text-ink/60'
           }`}
         >
-          <Heart size={16} fill={liked ? 'currentColor' : 'none'} />
+          {likeBusy ? (
+            <Loader2 size={16} className="animate-spin" />
+          ) : (
+            <Heart size={16} fill={liked ? 'currentColor' : 'none'} />
+          )}
           {likeCount}
         </button>
+        {likeError && (
+          <span role="alert" className="text-xs text-expense">
+            {likeError.message}
+          </span>
+        )}
         <button
           type="button"
-          onClick={() => setShowComments((v) => !v)}
+          onClick={toggleComments}
           aria-expanded={showComments}
+          aria-label="Toggle comments"
           className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium text-ink/60 transition hover:bg-periwinkle/50"
         >
           <MessageCircle size={16} />
-          {post.comment_count + comments.length}
+          {commentCount}
         </button>
         <span className="ml-auto flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm text-ink/40">
           <Share2 size={16} />
@@ -118,8 +466,21 @@ function PostCard({ post }) {
 
       {showComments && (
         <div className="mt-3 space-y-3">
-          {comments.map((comment, index) => (
-            <div key={index} className="flex items-start gap-2">
+          {commentsError && (
+            <p role="alert" className="text-xs text-expense">
+              {commentsError.message}
+            </p>
+          )}
+          {comments === null && !commentsError && (
+            <p className="text-sm text-ink/50" aria-live="polite">
+              Loading comments…
+            </p>
+          )}
+          {comments !== null && comments.length === 0 && !commentsError && (
+            <p className="text-sm text-ink/50">No comments yet — start the conversation!</p>
+          )}
+          {comments?.map((comment) => (
+            <div key={comment.id} className="flex items-start gap-2">
               <Avatar name={comment.author_name} colorIndex={comment.author_name.length % 4} />
               <div className="min-w-0 flex-1 rounded-2xl bg-primary-light/20 px-3 py-2">
                 <p className="text-xs font-semibold text-ink">{comment.author_name}</p>
@@ -134,17 +495,54 @@ function PostCard({ post }) {
               onChange={(e) => setCommentDraft(e.target.value)}
               placeholder="Write a comment..."
               aria-label="Write a comment"
-              className="flex-1 rounded-full border border-primary-light bg-white px-4 py-2 text-sm text-ink placeholder-ink/40 outline-none transition focus:border-primary"
+              disabled={commentBusy}
+              className="flex-1 rounded-full border border-primary-light bg-white px-4 py-2 text-sm text-ink placeholder-ink/40 outline-none transition focus:border-primary disabled:opacity-60"
             />
             <button
               type="submit"
               aria-label="Send comment"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-white transition hover:bg-primary/90"
+              disabled={commentBusy}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-white transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              <Send size={16} />
+              {commentBusy ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
             </button>
           </form>
         </div>
+      )}
+
+      {/* Author-only photo editing (Pass 2 #2). Save → green (or red when
+          removing) confirm → loading covers upload + updatePost + the
+          parent's feed refresh → toast. */}
+      {isAuthor && (
+        <>
+          <EditPhotoModal
+            open={editPhotoOpen}
+            onClose={() => setEditPhotoOpen(false)}
+            post={post}
+            onSaveRequest={(change) => setPhotoConfirm(change)}
+          />
+          <ConfirmDialog
+            open={!!photoConfirm}
+            variant={photoConfirm?.previewUrl === '' ? 'danger' : 'positive'}
+            title={photoConfirm?.previewUrl === '' ? 'Remove this photo?' : 'Update this post\u2019s photo?'}
+            message={
+              photoConfirm?.previewUrl === ''
+                ? 'The photo will be removed from the post. This cannot be undone.'
+                : 'The new photo will replace the current one on the post.'
+            }
+            confirmLabel={photoConfirm?.previewUrl === '' ? 'Remove Photo' : 'Save Photo'}
+            onConfirm={savePhotoChange}
+            onClose={() => {
+              if (!photoBusy) setPhotoConfirm(null)
+            }}
+            loading={photoBusy}
+          />
+          {photoError && (
+            <p role="alert" className="mt-3 text-xs text-expense">
+              {photoError.message}
+            </p>
+          )}
+        </>
       )}
     </article>
   )
@@ -154,13 +552,64 @@ function PostCard({ post }) {
     With `initial` (an existing post) it becomes the Edit form: fields
     prefilled, and the currently attached transaction is pinned at the
     top of the picker so it stays visible even outside the recent 5. */
-function NewPostModal({ open, onClose, onPost, initial }) {
+function NewPostModal({
+  open,
+  onClose,
+  onRequestConfirm,
+  confirmingPost,
+  onConfirmPost,
+  onConfirmClose,
+  posting,
+  submitError,
+  initial,
+  transactions,
+}) {
   const [content, setContent] = useState(initial?.content ?? '')
   const [attachedId, setAttachedId] = useState(initial?.transaction_id ?? '')
   const [hideAmount, setHideAmount] = useState(initial?.hide_amount ?? false)
   const [txQuery, setTxQuery] = useState('')
 
+  // Photo attachment: the File object plus a preview object-URL. The URL
+  // is revoked on removal/unmount so the browser can free the memory.
+  const [photo, setPhoto] = useState(null)
+  const [photoError, setPhotoError] = useState(null)
+  const [photoPreview, setPhotoPreview] = useState(null)
+  const galleryInputRef = useRef(null)
+  const cameraInputRef = useRef(null)
+
+  useEffect(() => {
+    return () => {
+      if (photoPreview) URL.revokeObjectURL(photoPreview)
+    }
+  }, [photoPreview])
+
+  function selectPhoto(file) {
+    setPhotoError(null)
+    if (!file) return
+    if (!file.type || !file.type.startsWith('image/')) {
+      setPhotoError('Please choose an image file (JPG, PNG, GIF or WebP).')
+      return
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setPhotoError('Photo must be 10 MB or smaller.')
+      return
+    }
+    if (photoPreview) URL.revokeObjectURL(photoPreview)
+    setPhoto(file)
+    setPhotoPreview(URL.createObjectURL(file))
+  }
+
+  function removePhoto() {
+    if (photoPreview) URL.revokeObjectURL(photoPreview)
+    setPhoto(null)
+    setPhotoPreview(null)
+    // Reset the hidden inputs so picking the same file again re-fires change
+    if (galleryInputRef.current) galleryInputRef.current.value = ''
+    if (cameraInputRef.current) cameraInputRef.current.value = ''
+  }
+
   const editing = !!initial
+  const MY_EXPENSES = transactions ?? []
 
   // Recent five by default; searching looks across ALL transactions so
   // older ones stay reachable.
@@ -178,20 +627,18 @@ function NewPostModal({ open, onClose, onPost, initial }) {
   const attachedInitial = MY_EXPENSES.find((t) => t.id === initial?.transaction_id)
   const attached = MY_EXPENSES.find((t) => t.id === attachedId)
 
-  function submit(e) {
+  async function submit(e) {
     e.preventDefault()
-    if (!content.trim()) return
-    onPost({
+    if (!content.trim() || posting) return
+    // TC-FD-05: confirm before publishing — the parent runs the upload
+    // (if a photo is attached) + insert + feed refresh behind the
+    // confirm dialog's loading spinner.
+    onRequestConfirm({
       content: content.trim(),
       transactionId: attached?.id ?? null,
       hideAmount: !!attached && hideAmount,
-      amount: attached ? attached.amount : null,
+      photo: photo ?? null,
     })
-    setContent('')
-    setAttachedId('')
-    setHideAmount(false)
-    setTxQuery('')
-    onClose()
   }
 
   const inputClass =
@@ -205,6 +652,12 @@ function NewPostModal({ open, onClose, onPost, initial }) {
       maxWidth="max-w-md"
     >
       <form onSubmit={submit} className="space-y-4">
+        {submitError && (
+          <p role="alert" className="rounded-xl bg-expense/10 px-3 py-2 text-xs text-expense">
+            {submitError.message}
+          </p>
+        )}
+
         <div>
           <label htmlFor="post-content" className="mb-1 block text-sm font-medium text-ink/80">
             What's on your mind?
@@ -216,6 +669,101 @@ function NewPostModal({ open, onClose, onPost, initial }) {
             onChange={(e) => setContent(e.target.value)}
             placeholder="Share a money win, a saving tip, or ask for advice..."
             className={`${inputClass} resize-none`}
+          />
+        </div>
+
+        {/* Photo attachment: gallery picker or camera capture, with a
+            preview and a Remove button. Hidden inputs triggered by styled
+            buttons (native file inputs can't be styled reliably). */}
+        <div>
+          <p id="post-photo-label" className="mb-1 text-sm font-medium text-ink/80">
+            Add a photo (optional)
+          </p>
+          {photoError && (
+            <p role="alert" className="mb-2 rounded-xl bg-expense/10 px-3 py-2 text-xs text-expense">
+              {photoError}
+            </p>
+          )}
+          {photoPreview ? (
+            <div className="space-y-2">
+              <div className="relative overflow-hidden rounded-2xl border border-primary-light">
+                <img
+                  src={photoPreview}
+                  alt="Photo to attach"
+                  className="max-h-64 w-full object-cover"
+                />
+                <button
+                  type="button"
+                  aria-label="Remove photo"
+                  onClick={removePhoto}
+                  className="absolute right-2 top-2 flex h-9 w-9 items-center justify-center rounded-full bg-ink/60 text-white backdrop-blur transition hover:bg-ink/80"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              {/* Swap controls stay visible next to the preview so the
+                  photo can be replaced or retaken in one tap. */}
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="flex-1"
+                  onClick={() => galleryInputRef.current?.click()}
+                >
+                  <ImagePlus size={16} />
+                  Choose from Gallery
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="flex-1"
+                  onClick={() => cameraInputRef.current?.click()}
+                >
+                  <Camera size={16} />
+                  Retake Photo
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                className="flex-1"
+                onClick={() => galleryInputRef.current?.click()}
+              >
+                <ImagePlus size={16} />
+                Gallery
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                className="flex-1"
+                onClick={() => cameraInputRef.current?.click()}
+              >
+                <Camera size={16} />
+                Take Photo
+              </Button>
+            </div>
+          )}
+          {/* Hidden file inputs live outside the conditional so the refs
+              stay valid whether or not a preview is showing. */}
+          <input
+            ref={galleryInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            aria-label="Choose photo from gallery"
+            onChange={(e) => selectPhoto(e.target.files?.[0])}
+          />
+          <input
+            ref={cameraInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            aria-label="Take a photo"
+            onChange={(e) => selectPhoto(e.target.files?.[0])}
           />
         </div>
 
@@ -319,9 +867,11 @@ function NewPostModal({ open, onClose, onPost, initial }) {
             </ul>
 
             <p className="text-xs text-ink/50">
-              {txQuery.trim()
-                ? `${attachOptions.length} matching transaction${attachOptions.length === 1 ? '' : 's'}`
-                : `Showing ${attachOptions.length} most recent — search to find older ones`}
+              {MY_EXPENSES.length === 0
+                ? 'Record an expense first — then it can be shared here.'
+                : txQuery.trim()
+                  ? `${attachOptions.length} matching transaction${attachOptions.length === 1 ? '' : 's'}`
+                  : `Showing ${attachOptions.length} most recent — search to find older ones`}
             </p>
           </div>
         </div>
@@ -342,51 +892,211 @@ function NewPostModal({ open, onClose, onPost, initial }) {
           <Button type="button" variant="secondary" className="flex-1" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" className="flex-1" disabled={!content.trim()}>
+          <Button type="submit" className="flex-1" disabled={!content.trim() || posting}>
             {editing ? 'Save Changes' : 'Post'}
           </Button>
         </div>
       </form>
+
+      {/* TC-FD-05: confirm publishing (green, positive). `loading` stays
+          up until the insert AND the feed refresh finish. */}
+      <ConfirmDialog
+        open={confirmingPost}
+        variant="positive"
+        title={editing ? 'Save changes to this post?' : 'Publish this post?'}
+        message={
+          editing
+            ? 'Your edited post will replace the current version.'
+            : 'Your post will be visible to your friends in the Community feed.'
+        }
+        confirmLabel={editing ? 'Save Changes' : 'Post'}
+        onConfirm={onConfirmPost}
+        onClose={onConfirmClose}
+        loading={posting}
+      />
     </Modal>
   )
 }
 
 export default function Community() {
-  const [posts, setPosts] = useState(getPosts)
-  useEffect(() => subscribe(setPosts), [])
+  const { user, profile, loading: authLoading } = useAuth()
+  // Live feed: null = still loading, [] = loaded but empty.
+  const [posts, setPosts] = useState(null)
+  const [feedError, setFeedError] = useState(null)
   const [composerOpen, setComposerOpen] = useState(false)
+  // The user's real expenses for the composer's attach picker.
+  const [myExpenses, setMyExpenses] = useState([])
+  // TC-FD-05: create-post confirmation + in-flight state + top toast.
+  const [draft, setDraft] = useState(null) // payload awaiting confirmation
+  const [posting, setPosting] = useState(false)
+  const [composerError, setComposerError] = useState(null)
+  const [toast, setToast] = useState(null)
   const fab = useFab()
+
+  // Load the feed and the composer's transaction options once the
+  // session check has finished. When there is no user, posts stays null
+  // but the page shows the login hint, not a spinner, because
+  // authLoading gates the "loading" branch below.
+  useEffect(() => {
+    if (authLoading || !user) return
+    let cancelled = false
+    getFeedPosts(user.id).then(({ data, error }) => {
+      if (cancelled) return
+      if (error) setFeedError(error)
+      else setPosts(data)
+    })
+    getRecentTransactionsForPost(user.id).then(({ data, error }) => {
+      if (cancelled || error) return // picker just shows the empty hint
+      setMyExpenses(data)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [authLoading, user])
+
+  const refreshFeed = async () => {
+    const { data, error } = await getFeedPosts(user.id)
+    if (error) setFeedError(error)
+    else setPosts(data)
+  }
+
+  // TC-FD-05: the composer hands over its draft; run on confirm. The
+  // loading spinner covers the photo upload (if any) + createPost +
+  // refreshFeed, so the new post is on screen the moment it ends. If the
+  // insert fails after an upload, the orphaned file is best-effort
+  // deleted and the composer keeps the caption + photo for retry.
+  async function handleCreatePost() {
+    setPosting(true)
+    setComposerError(null)
+
+    let imageUrl = null
+    let uploadedPath = null
+    if (draft.photo) {
+      const { data, error: uploadError } = await uploadPostImage(user.id, draft.photo)
+      // ANY upload failure (or a malformed result) aborts the publish —
+      // a post with an attached photo must NEVER be silently published
+      // photoless.
+      if (uploadError || !data?.publicUrl) {
+        if (data?.path) await deletePostImage(data.path) // no orphan file
+        setPosting(false)
+        setComposerError(uploadError ?? { message: 'Photo upload failed — please try again.' })
+        setDraft(null)
+        return
+      }
+      imageUrl = data.publicUrl
+      uploadedPath = data.path
+    }
+
+    const { error } = await createPost(user.id, {
+      content: draft.content,
+      transactionId: draft.transactionId,
+      hideAmount: draft.hideAmount,
+      imageUrl,
+    })
+    if (error) {
+      if (uploadedPath) await deletePostImage(uploadedPath) // no orphans
+      setPosting(false)
+      setComposerError(error) // draft stays in the modal for retry
+      setDraft(null)
+      return
+    }
+    // Feed refresh comes straight from the server, so the new post (and
+    // its photo) render from DB truth immediately.
+    await refreshFeed()
+    setPosting(false)
+    setDraft(null)
+    setComposerOpen(false) // close the New Post modal too
+    setToast({ message: 'Post shared successfully', tone: 'success' })
+  }
 
   // Register the New Post composer as this page's mobile FAB action.
   useEffect(() => {
+    if (!user) return
     fab?.setAction({
       label: 'New Post',
       content: (
         <NewPostModal
           onClose={() => setComposerOpen(false)}
-          onPost={(data) => addPost(data)}
+          onRequestConfirm={setDraft}
+          confirmingPost={!!draft}
+          onConfirmPost={handleCreatePost}
+          onConfirmClose={() => setDraft(null)}
+          posting={posting}
+          submitError={composerError}
+          transactions={myExpenses}
         />
       ),
     })
     return () => fab?.setAction(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [user, myExpenses, draft, posting, composerError])
+
+  const loggedIn = !authLoading && !!user
+  const firstName = profile?.full_name?.split(' ')[0] ?? ME.full_name.split(' ')[0]
 
   return (
     <MainLayout title="Community">
+      {toast && <Toast message={toast.message} tone={toast.tone} onClose={() => setToast(null)} />}
       <div className="mx-auto max-w-2xl space-y-4">
-        <Button className="hidden w-full md:inline-flex" onClick={() => setComposerOpen(true)}>
-          What's on your mind, {ME.full_name.split(' ')[0]}? — write a post
+        <Button
+          className="hidden w-full md:inline-flex"
+          onClick={() => setComposerOpen(true)}
+          disabled={!loggedIn}
+        >
+          What's on your mind, {firstName}? — write a post
         </Button>
 
-        {posts.map((post) => (
-          <PostCard key={post.id} post={post} />
+        {!loggedIn && (
+          <p className="rounded-card border border-primary-light/60 bg-white px-4 py-8 text-center text-sm text-ink/50">
+            Please log in to see your community feed.
+          </p>
+        )}
+
+        {loggedIn && feedError && (
+          <div
+            role="alert"
+            className="rounded-card border border-expense/40 bg-expense/5 px-4 py-3 text-sm text-expense"
+          >
+            Could not load your feed. Check your connection and refresh the page.
+            <p className="mt-1 text-xs text-ink/50">{feedError.message}</p>
+          </div>
+        )}
+
+        {loggedIn && !feedError && posts === null && (
+          <p className="rounded-card border border-primary-light/60 bg-white px-4 py-8 text-center text-sm text-ink/50" aria-live="polite">
+            Loading your feed…
+          </p>
+        )}
+
+        {loggedIn && !feedError && posts !== null && posts.length === 0 && (
+          <p className="rounded-card border border-primary-light/60 bg-white px-4 py-8 text-center text-sm text-ink/50">
+            No posts yet — share the first one with your friends!
+          </p>
+        )}
+
+        {posts?.map((post) => (
+          <PostCard
+            key={post.id}
+            post={post}
+            currentUserId={user?.id}
+            onCommentAdded={() => setToast({ message: 'Comment added', tone: 'success' })}
+            onPhotoChanged={async (message) => {
+              await refreshFeed()
+              setToast({ message, tone: 'success' })
+            }}
+          />
         ))}
 
         <NewPostModal
           open={composerOpen}
           onClose={() => setComposerOpen(false)}
-          onPost={(data) => addPost(data)}
+          onRequestConfirm={setDraft}
+          confirmingPost={!!draft}
+          onConfirmPost={handleCreatePost}
+          onConfirmClose={() => setDraft(null)}
+          posting={posting}
+          submitError={composerError}
+          transactions={myExpenses}
         />
       </div>
     </MainLayout>
