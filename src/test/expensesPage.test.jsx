@@ -118,7 +118,7 @@ describe('Expenses list page', () => {
   // Ages of the 7 mock transactions (see transactions.json)
   const AGES = [0, 0, 1, 1, 2, 3, 4]
 
-  it('renders search, filter tabs and this-month transactions by default', async () => {
+  it('renders search, filter tabs and all transactions by default (All Time)', async () => {
     render(withProviders(<Expenses />))
     await screen.findByText('Nasi lemak + iced tea at Mamak')
 
@@ -128,8 +128,8 @@ describe('Expenses list page', () => {
 
     expect(screen.getByText('Weekly allowance')).toBeInTheDocument()
 
-    const expected = countInCurrentMonth(AGES)
-    expect(screen.getByText(new RegExp(`${expected} transactions?`))).toBeInTheDocument()
+    // All Time is the default period: every mock transaction shows
+    expect(screen.getByText(/7 transactions/i)).toBeInTheDocument()
   })
 
   it('All Time reveals transactions from previous months', async () => {

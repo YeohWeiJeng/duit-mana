@@ -18,9 +18,9 @@ import { getTransactions, voidTransaction } from '../../services/expenseService'
 import { formatCurrency } from '../../utils/formatCurrency'
 
 const PERIODS = [
+  { value: 'all', label: 'All Time' },
   { value: 'this-month', label: 'This Month' },
   { value: 'last-month', label: 'Last Month' },
-  { value: 'all', label: 'All Time' },
 ]
 
 const SORTS = [
@@ -137,7 +137,7 @@ export default function Expenses() {
   const [editingTx, setEditingTx] = useState(null)
   const [deletingTx, setDeletingTx] = useState(null)
   const [sort, setSort] = useState('newest')
-  const [period, setPeriod] = useState('this-month')
+  const [period, setPeriod] = useState('all')
   const [rangeStart, setRangeStart] = useState('')
   const [rangeEnd, setRangeEnd] = useState('')
   const rangeActive = rangeStart !== '' && rangeEnd !== ''
@@ -326,7 +326,7 @@ export default function Expenses() {
                   setRangeStart('')
                   setRangeEnd('')
                 }}
-                className={`rounded-full px-3 py-1 text-sm font-medium transition ${
+                className={`whitespace-nowrap rounded-full px-3 py-1 text-sm font-medium transition ${
                   !rangeActive && period === p.value
                     ? 'bg-primary text-white'
                     : 'text-ink/60 hover:text-ink'
@@ -379,6 +379,7 @@ export default function Expenses() {
               value={sort}
               onChange={setSort}
               minWidth="10rem"
+              buttonWidth="11rem"
               align="right"
             />
           </div>
