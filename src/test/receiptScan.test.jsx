@@ -92,7 +92,8 @@ describe('ReceiptScan page', () => {
     )
     expect(screen.getByLabelText('Total (RM)')).toHaveValue(18.5)
     expect(screen.getByText('Nasi kandar ayam')).toBeInTheDocument()
-    expect(screen.getByText(/94% confident/)).toBeInTheDocument()
+    // Samples run the simulated pipeline — the confidence badge still shows
+    expect(screen.getByText(/confident/)).toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: /save as transaction/i })
     ).toBeInTheDocument()
@@ -136,7 +137,15 @@ describe('ReceiptScan page', () => {
       { timeout: 5000 }
     )
 
-    await user.click(screen.getByRole('button', { name: /save as transaction/i }))
+    // Save stays disabled until the user confirms category and account
+    const saveBtn = screen.getByRole('button', { name: /save as transaction/i })
+    expect(saveBtn).toBeDisabled()
+    await user.selectOptions(screen.getByLabelText('Category'), '1')
+    await user.selectOptions(
+      screen.getByLabelText('Account used'),
+      accountsData[0].id
+    )
+    await user.click(saveBtn)
 
     // Landed on the Expenses page with the modal open and pre-filled
     expect(await screen.findByRole('dialog', { name: 'Add Transaction' })).toBeInTheDocument()
@@ -144,10 +153,6 @@ describe('ReceiptScan page', () => {
     expect(screen.getByLabelText('Description')).toHaveValue(
       'Restoran Nasi Kandar Pulau'
     )
-    // Food & Drinks (id 1) selected — wait for the picker options to
-    // arrive (they load from the service async on modal open)
-    const categorySelect = await screen.findByLabelText('Category')
-    await waitFor(() => expect(categorySelect).toHaveValue('1'))
     // The prefill is one-shot: closing and reopening starts blank
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()

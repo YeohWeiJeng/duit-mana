@@ -13,6 +13,8 @@ import {
   validateTransaction,
   getCategories,
 } from '../../services/expenseService'
+import { uploadReceipt } from '../../services/receiptStorage'
+import { supabase } from '../../lib/supabaseClient'
 
 const inputClass =
   'w-full rounded-xl border border-primary-light bg-white px-4 py-2.5 text-sm text-ink placeholder-ink/40 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20'
@@ -100,15 +102,35 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
 
     setSaving(true)
     try {
+      let saved
       if (editing) {
-        await updateTransaction(transaction.id, form)
+        saved = await updateTransaction(transaction.id, form)
       } else {
-        await addTransaction(form)
+        saved = await addTransaction(form)
+
+        // Receipt image (from the scan flow): upload to Storage, then
+        // stamp the path on the transaction. A failed upload shouldn't
+        // lose the saved transaction — it just saves without the receipt.
+        const receiptFile = initial?.receiptFile ?? null
+        if (receiptFile) {
+          try {
+            const {
+              data: { user },
+            } = await supabase.auth.getUser()
+            const path = await uploadReceipt(receiptFile, user.id)
+            await supabase
+              .from('transactions')
+              .update({ receipt_url: path })
+              .eq('id', saved.id)
+          } catch {
+            /* receipt upload is best-effort */
+          }
+        }
       }
       onClose()
       setForm(formFrom(null))
       setSeedKey(null)
-      onSaved?.()
+      onSaved?.(saved)
     } catch (err) {
       setError(err.message ?? 'Could not save the transaction.')
     } finally {
