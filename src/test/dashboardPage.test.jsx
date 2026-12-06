@@ -129,7 +129,12 @@ describe('Dashboard', () => {
 
     expect(screen.getByText('Spent Today')).toBeInTheDocument()
     // 12.50 mamak + 3.20 bus today
-    expect(screen.getByText(formatCurrency(15.7))).toBeInTheDocument()
+    // On Mondays, startOfWeek == startOfToday, so the "This Week" card
+    // shows the same value — query all matches and assert the hero's
+    // giant figure is among them.
+    const matches = screen.getAllByText(formatCurrency(15.7))
+    expect(matches.length).toBeGreaterThan(0)
+    expect(matches.some((el) => el.className.includes('text-4xl'))).toBe(true)
   })
 
   it('renders account cards with computed balances', async () => {

@@ -31,16 +31,31 @@ function nowLocal() {
   return d.toISOString().slice(0, 16)
 }
 
+/** ISO timestamp (or datetime-local string) → datetime-local input value,
+    shifted to the browser's timezone so the displayed time matches what
+    was originally saved. */
+function toLocalInput(value) {
+  const d = new Date(value)
+  if (Number.isNaN(d.getTime())) return nowLocal()
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset())
+  return d.toISOString().slice(0, 16)
+}
+
 function formFrom(initial) {
+  // Editing passes a DB row (transaction_date) while the OCR prefill
+  // passes a form-shaped object (date) — accept both, and keep the
+  // transaction's original date/time unless the user changes it.
+  const rawDate = initial?.date ?? initial?.transaction_date ?? null
+  const date = rawDate ? toLocalInput(rawDate) : nowLocal()
   return {
     transaction_type: initial?.transaction_type ?? 'expense',
     amount: initial?.amount ?? '',
     category_id: initial?.category_id ?? '',
     account_id: initial?.account_id ?? '',
     to_account_id: initial?.to_account_id ?? '',
-    title: initial?.title ?? '',
+    title: initial?.title ?? initial?.description ?? '',
     description: initial?.description ?? '',
-    date: initial?.date ?? nowLocal(),
+    date,
     location: initial?.location ?? '',
     items: (initial?.items ?? []).map((i) => ({
       name: i.name ?? '',
@@ -393,7 +408,7 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
                           return { ...f, items }
                         })
                       }
-                      className={`${inputClass} !w-auto min-w-0 flex-1`}
+                      className={`${inputClass} w-auto! min-w-0 flex-1`}
                     />
                     <input
                       type="number"
