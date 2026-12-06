@@ -336,6 +336,75 @@ export async function togglePostLike(postId, userId, currentlyLiked) {
 }
 
 /**
+ * Fetch a post's comments, oldest first (conversation order), enriched
+ * with commenter profiles via the two-step lookup. RLS on post_comments
+ * only shows comments on posts the caller can already read.
+ * @returns rows shaped { id, user_id, content, author_name, avatar_url, created_at }
+ */
+export async function getPostComments(postId) {
+  if (!postId) return { data: null, error: { message: 'postId is required' } }
+
+  const { data: rows, error } = await supabase
+    .from('post_comments')
+    .select('id, post_id, user_id, content, created_at')
+    .eq('post_id', postId)
+    .order('created_at', { ascending: true })
+
+  if (error) return { data: null, error }
+  if (rows.length === 0) return { data: [], error: null }
+
+  const { data: byId, error: profileErr } = await getProfilesByIds(
+    [...new Set(rows.map((r) => r.user_id))]
+  )
+  if (profileErr) return { data: null, error: profileErr }
+
+  const data = rows.map((r) => ({
+    id: r.id,
+    post_id: r.post_id,
+    user_id: r.user_id,
+    content: r.content,
+    author_name: byId.get(r.user_id)?.full_name ?? 'Duit Mana? user',
+    avatar_url: byId.get(r.user_id)?.avatar_url ?? null,
+    created_at: r.created_at,
+  }))
+  return { data, error: null }
+}
+
+/**
+ * Add a comment. `posts.comment_count` is maintained by the 006 trigger
+ * — never touched from JavaScript.
+ * @returns the new comment shaped like getPostComments rows.
+ */
+export async function addPostComment(postId, userId, content) {
+  const trimmed = (content ?? '').trim()
+  if (!trimmed) return { data: null, error: { message: 'Comment cannot be empty.' } }
+
+  const { data: row, error } = await supabase
+    .from('post_comments')
+    .insert({ post_id: postId, user_id: userId, content: trimmed })
+    .select('id, post_id, user_id, content, created_at')
+    .single()
+
+  if (error) return { data: null, error }
+
+  const { data: byId, error: profileErr } = await getProfilesByIds([userId])
+  if (profileErr) return { data: null, error: profileErr }
+
+  return {
+    data: {
+      id: row.id,
+      post_id: row.post_id,
+      user_id: row.user_id,
+      content: row.content,
+      author_name: byId.get(userId)?.full_name ?? 'Duit Mana? user',
+      avatar_url: byId.get(userId)?.avatar_url ?? null,
+      created_at: row.created_at,
+    },
+    error: null,
+  }
+}
+
+/**
  * Read-only helper for the post composer's transaction picker.
  * Owned by socialService because expenseService (Member 1) is empty and
  * reserved for another branch.

@@ -35,6 +35,8 @@ vi.mock('../services/socialService', async (importOriginal) => {
     getRecentTransactionsForPost: vi.fn().mockResolvedValue({ data: [], error: null }),
     createPost: vi.fn().mockResolvedValue({ data: null, error: null }),
     togglePostLike: vi.fn().mockResolvedValue({ data: true, error: null }),
+    getPostComments: vi.fn().mockResolvedValue({ data: [], error: null }),
+    addPostComment: vi.fn().mockResolvedValue({ data: null, error: null }),
   }
 })
 
@@ -49,6 +51,8 @@ import {
   getRecentTransactionsForPost,
   createPost,
   togglePostLike,
+  getPostComments,
+  addPostComment,
 } from '../services/socialService'
 import { AuthProvider } from '../contexts/AuthContext'
 import { FabProvider } from '../components/common/FabContext'
@@ -99,6 +103,8 @@ async function renderFeedAsUser() {
   })
   createPost.mockResolvedValue({ data: null, error: null })
   togglePostLike.mockResolvedValue({ data: true, error: null })
+  getPostComments.mockResolvedValue({ data: [], error: null })
+  addPostComment.mockResolvedValue({ data: null, error: null })
   supabase.auth.getSession.mockResolvedValueOnce({ data: { session: { user: MOCK_USER } } })
   render(withProviders(<Community />))
   await screen.findByText(/home-cooked food/i)
@@ -259,19 +265,84 @@ describe('Community feed', () => {
     expect(within(weiJengPost).getByText(/could not save your like\./i)).toBeInTheDocument()
   })
 
-  it('opens the comment section and adds a comment (local until Step 7)', async () => {
+  it('expanding comments lazily fetches and renders them', async () => {
     const user = userEvent.setup()
     await renderFeedAsUser()
+    getPostComments.mockResolvedValueOnce({
+      data: [
+        { id: 'c-1', user_id: 'u-ben', content: 'Rela bro, saya pun selalu makan situ!', author_name: 'Ben Lim', avatar_url: null, created_at: new Date().toISOString() },
+        { id: 'c-2', user_id: 'u-cika', content: 'Nasi lemak 8.50 mahal sikit haha', author_name: 'Cika Iman', avatar_url: null, created_at: new Date().toISOString() },
+      ],
+      error: null,
+    })
 
     const jasonPost = screen.getByLabelText('Post by Jason Tan')
-    await user.click(within(jasonPost).getByRole('button', { name: /2/ }))
+    await user.click(within(jasonPost).getByRole('button', { name: /toggle comments/i }))
 
+    expect(getPostComments).toHaveBeenCalledWith('p-2')
+    expect(await within(jasonPost).findByText(/rela bro/i)).toBeInTheDocument()
+    expect(within(jasonPost).getByText(/nasi lemak 8\.50 mahal/i)).toBeInTheDocument()
+    expect(within(jasonPost).getByText('Ben Lim')).toBeInTheDocument()
     expect(within(jasonPost).getByLabelText('Write a comment')).toBeInTheDocument()
+  })
+
+  it('submitting a comment calls the service, appends it and bumps the count', async () => {
+    const user = userEvent.setup()
+    await renderFeedAsUser()
+    addPostComment.mockResolvedValueOnce({
+      data: {
+        id: 'c-new', user_id: MOCK_USER.id, content: 'Nice!',
+        author_name: 'Shou Xian', avatar_url: null, created_at: new Date().toISOString(),
+      },
+      error: null,
+    })
+
+    const jasonPost = screen.getByLabelText('Post by Jason Tan')
+    await user.click(within(jasonPost).getByRole('button', { name: /toggle comments/i }))
+    await waitFor(() => {
+      expect(within(jasonPost).getByText(/no comments yet/i)).toBeInTheDocument()
+    })
+
     await user.type(within(jasonPost).getByLabelText('Write a comment'), 'Nice!')
     await user.click(within(jasonPost).getByRole('button', { name: 'Send comment' }))
 
-    expect(within(jasonPost).getByText('Nice!')).toBeInTheDocument()
+    expect(addPostComment).toHaveBeenCalledWith('p-2', MOCK_USER.id, 'Nice!')
+    expect(await within(jasonPost).findByText('Nice!')).toBeInTheDocument()
     expect(within(jasonPost).getByText('Shou Xian')).toBeInTheDocument()
+    expect(
+      within(jasonPost).getByRole('button', { name: /toggle comments/i }).textContent
+    ).toContain('3')
+    expect(within(jasonPost).getByLabelText('Write a comment').value).toBe('')
+  })
+
+  it('comment errors render inline: fetch failure and submit failure keeps typed text', async () => {
+    const user = userEvent.setup()
+    await renderFeedAsUser()
+
+    // (a) fetch failure
+    getPostComments.mockResolvedValueOnce({
+      data: null,
+      error: { message: 'Could not load comments.' },
+    })
+    const weiJengPost = screen.getByLabelText('Post by Wei Jeng')
+    await user.click(within(weiJengPost).getByRole('button', { name: /toggle comments/i }))
+    expect(await within(weiJengPost).findByText(/could not load comments\./i)).toBeInTheDocument()
+
+    // (b) submit failure — typed text is preserved
+    const jasonPost = screen.getByLabelText('Post by Jason Tan')
+    await user.click(within(jasonPost).getByRole('button', { name: /toggle comments/i }))
+    await waitFor(() => {
+      expect(within(jasonPost).getByText(/no comments yet/i)).toBeInTheDocument()
+    })
+    await user.type(within(jasonPost).getByLabelText('Write a comment'), 'Please survive')
+    addPostComment.mockResolvedValueOnce({
+      data: null,
+      error: { message: 'Could not post your comment.' },
+    })
+    await user.click(within(jasonPost).getByRole('button', { name: 'Send comment' }))
+
+    expect(await within(jasonPost).findByText(/could not post your comment\./i)).toBeInTheDocument()
+    expect(within(jasonPost).getByLabelText('Write a comment').value).toBe('Please survive')
   })
 
   it('creates a post with an attached real transaction via the composer', async () => {

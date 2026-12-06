@@ -16,6 +16,8 @@ import {
   getRecentTransactionsForPost,
   createPost,
   togglePostLike,
+  getPostComments,
+  addPostComment,
 } from '../../services/socialService'
 import { mockProfile } from '../../data/mock'
 import { formatCurrency } from '../../utils/formatCurrency'
@@ -43,9 +45,45 @@ function PostCard({ post, currentUserId }) {
   const [likeCount, setLikeCount] = useState(post.like_count)
   const [likeBusy, setLikeBusy] = useState(false)
   const [likeError, setLikeError] = useState(null)
+  // Step 7: real comments, lazily loaded on first expand.
+  // comments === null → not loaded yet; [] → loaded, none exist.
   const [showComments, setShowComments] = useState(false)
-  const [comments, setComments] = useState(post.comments ?? [])
+  const [comments, setComments] = useState(null)
+  const [commentsError, setCommentsError] = useState(null)
+  const [commentBusy, setCommentBusy] = useState(false)
   const [commentDraft, setCommentDraft] = useState('')
+  // Local count tracks the DB's comment_count plus this session's additions.
+  const [commentCount, setCommentCount] = useState(post.comment_count)
+
+  async function toggleComments() {
+    const next = !showComments
+    setShowComments(next)
+    if (next && comments === null) {
+      const { data, error } = await getPostComments(post.id)
+      if (error) setCommentsError(error)
+      else {
+        setComments(data)
+        setCommentCount(Math.max(data.length, post.comment_count))
+      }
+    }
+  }
+
+  async function addComment(e) {
+    e.preventDefault()
+    const text = commentDraft.trim()
+    if (!text || commentBusy) return
+    setCommentBusy(true)
+    setCommentsError(null)
+    const { data, error } = await addPostComment(post.id, currentUserId, text)
+    setCommentBusy(false)
+    if (error) {
+      setCommentsError(error) // typed text is kept for retry
+      return
+    }
+    setComments((current) => [...(current ?? []), data])
+    setCommentCount((c) => c + 1)
+    setCommentDraft('')
+  }
 
   async function toggleLike() {
     if (likeBusy) return // in-flight guard: no double-fire spam
@@ -67,16 +105,6 @@ function PostCard({ post, currentUserId }) {
       setLikeCount((c) => c + (nextLiked ? -1 : 1))
       setLikeError(error)
     }
-  }
-
-  function addComment(e) {
-    e.preventDefault()
-    if (!commentDraft.trim()) return
-    setComments([
-      ...comments,
-      { author_name: ME.full_name, content: commentDraft.trim() },
-    ])
-    setCommentDraft('')
   }
 
   return (
@@ -128,12 +156,13 @@ function PostCard({ post, currentUserId }) {
         )}
         <button
           type="button"
-          onClick={() => setShowComments((v) => !v)}
+          onClick={toggleComments}
           aria-expanded={showComments}
+          aria-label="Toggle comments"
           className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium text-ink/60 transition hover:bg-periwinkle/50"
         >
           <MessageCircle size={16} />
-          {post.comment_count + comments.length}
+          {commentCount}
         </button>
         <span className="ml-auto flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm text-ink/40">
           <Share2 size={16} />
@@ -142,8 +171,21 @@ function PostCard({ post, currentUserId }) {
 
       {showComments && (
         <div className="mt-3 space-y-3">
-          {comments.map((comment, index) => (
-            <div key={index} className="flex items-start gap-2">
+          {commentsError && (
+            <p role="alert" className="text-xs text-expense">
+              {commentsError.message}
+            </p>
+          )}
+          {comments === null && !commentsError && (
+            <p className="text-sm text-ink/50" aria-live="polite">
+              Loading comments…
+            </p>
+          )}
+          {comments !== null && comments.length === 0 && !commentsError && (
+            <p className="text-sm text-ink/50">No comments yet — start the conversation!</p>
+          )}
+          {comments?.map((comment) => (
+            <div key={comment.id} className="flex items-start gap-2">
               <Avatar name={comment.author_name} colorIndex={comment.author_name.length % 4} />
               <div className="min-w-0 flex-1 rounded-2xl bg-primary-light/20 px-3 py-2">
                 <p className="text-xs font-semibold text-ink">{comment.author_name}</p>
@@ -158,12 +200,14 @@ function PostCard({ post, currentUserId }) {
               onChange={(e) => setCommentDraft(e.target.value)}
               placeholder="Write a comment..."
               aria-label="Write a comment"
-              className="flex-1 rounded-full border border-primary-light bg-white px-4 py-2 text-sm text-ink placeholder-ink/40 outline-none transition focus:border-primary"
+              disabled={commentBusy}
+              className="flex-1 rounded-full border border-primary-light bg-white px-4 py-2 text-sm text-ink placeholder-ink/40 outline-none transition focus:border-primary disabled:opacity-60"
             />
             <button
               type="submit"
               aria-label="Send comment"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-white transition hover:bg-primary/90"
+              disabled={commentBusy}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-white transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Send size={16} />
             </button>
