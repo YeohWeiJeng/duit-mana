@@ -363,9 +363,14 @@ describe('GroupDetails', () => {
     await user.click(screen.getByRole('button', { name: /record a repayment/i }))
     const dialog = screen.getByRole('dialog', { name: 'Record Repayment' })
 
-    // From is always the current user — only the receiver is chosen
-    expect(within(dialog).queryByLabelText('From')).not.toBeInTheDocument()
-    const toSelect = within(dialog).getByLabelText(/to \(who receives your payment\)/i)
+    // Owner view: both From and To are selectable (the owner declares
+    // who paid whom). A member view would lock From to themselves.
+    const fromSelect = within(dialog).getByLabelText(/from \(who paid back\)/i)
+    await user.selectOptions(
+      fromSelect,
+      within(fromSelect).getByRole('option', { name: 'You' }).value
+    )
+    const toSelect = within(dialog).getByLabelText(/to \(who received the payment\)/i)
     await user.selectOptions(
       toSelect,
       within(toSelect).getByRole('option', { name: 'Wei Jeng' }).value

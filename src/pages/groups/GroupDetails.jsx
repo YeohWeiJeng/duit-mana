@@ -373,6 +373,7 @@ function AddExpenseModal({ open, onClose, group, myUserId, onSaved }) {
 /* ---------------- Repayment modal ---------------- */
 
 function RepaymentModal({ open, onClose, group, myUserId, onSaved }) {
+  const [fromId, setFromId] = useState('')
   const [toId, setToId] = useState('')
   const [amount, setAmount] = useState('')
   const [error, setError] = useState('')
@@ -381,27 +382,40 @@ function RepaymentModal({ open, onClose, group, myUserId, onSaved }) {
     (m) => m.role === 'member' || m.role === 'owner'
   )
   const myMember = group.members.find((m) => m.user_id === myUserId)
+  const isOwner = group.owner_id === myUserId
+
+  // Owner: declares who paid whom (any direction). Members: declare their
+  // own payment — "from" is fixed to themselves.
+  const fromOptions = isOwner ? activeMembers : activeMembers.filter((m) => m.id === myMember?.id)
 
   async function submit(e) {
     e.preventDefault()
     setError('')
     const amountNumber = Number(amount)
+    if (!fromId) {
+      setError('Please choose who paid.')
+      return
+    }
     if (!toId) {
-      setError('Please choose who receives the payment.')
+      setError('Please choose who received the payment.')
+      return
+    }
+    if (fromId === toId) {
+      setError('Payer and receiver must be different members.')
       return
     }
     if (!amount || Number.isNaN(amountNumber) || amountNumber <= 0) {
       setError('Please enter a valid amount.')
       return
     }
-    // Repayments are always recorded from the current user.
     setSaving(true)
     try {
       await addRepayment(group.id, {
-        fromMemberId: myMember?.id,
+        fromMemberId: fromId,
         toMemberId: toId,
         amount: amountNumber,
       })
+      setFromId('')
       setToId('')
       setAmount('')
       setError('')
@@ -416,6 +430,7 @@ function RepaymentModal({ open, onClose, group, myUserId, onSaved }) {
 
   const inputClass =
     'w-full rounded-xl border border-primary-light bg-white px-4 py-2.5 text-sm text-ink placeholder-ink/40 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20'
+  const nameOf = (m) => (m.user_id === myUserId ? 'You' : m.display_name)
 
   return (
     <Modal open={open} onClose={onClose} title="Record Repayment" maxWidth="max-w-md">
@@ -428,10 +443,35 @@ function RepaymentModal({ open, onClose, group, myUserId, onSaved }) {
             {error}
           </div>
         )}
-        {/* From is always the current user — only the receiver is chosen */}
+        <div>
+          <label htmlFor="rep-from" className="mb-1 block text-sm font-medium text-ink/80">
+            {isOwner
+              ? 'From (who paid back)'
+              : 'From (you — declaring your own payment)'}
+          </label>
+          <select
+            id="rep-from"
+            value={fromId}
+            onChange={(e) => setFromId(e.target.value)}
+            disabled={!isOwner}
+            className={inputClass}
+          >
+            <option value="">Choose member</option>
+            {fromOptions.map((m) => (
+              <option key={m.id} value={m.id}>
+                {nameOf(m)}
+              </option>
+            ))}
+          </select>
+          {!isOwner && (
+            <p className="mt-1 text-xs text-ink/50">
+              You can only declare payments you made yourself.
+            </p>
+          )}
+        </div>
         <div>
           <label htmlFor="rep-to" className="mb-1 block text-sm font-medium text-ink/80">
-            To (who receives your payment)
+            To (who received the payment)
           </label>
           <select
             id="rep-to"
@@ -440,13 +480,11 @@ function RepaymentModal({ open, onClose, group, myUserId, onSaved }) {
             className={inputClass}
           >
             <option value="">Choose member</option>
-            {activeMembers
-              .filter((m) => m.user_id !== myUserId)
-              .map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.display_name}
-                </option>
-              ))}
+            {activeMembers.map((m) => (
+              <option key={m.id} value={m.id}>
+                {nameOf(m)}
+              </option>
+            ))}
           </select>
         </div>
         <div>
