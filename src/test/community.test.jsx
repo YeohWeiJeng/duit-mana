@@ -34,6 +34,9 @@ vi.mock('../services/socialService', async (importOriginal) => {
     getFeedPosts: vi.fn().mockResolvedValue({ data: [], error: null }),
     getRecentTransactionsForPost: vi.fn().mockResolvedValue({ data: [], error: null }),
     createPost: vi.fn().mockResolvedValue({ data: null, error: null }),
+    updatePost: vi.fn().mockResolvedValue({ data: null, error: null }),
+    uploadPostImage: vi.fn().mockResolvedValue({ data: null, error: null }),
+    deletePostImage: vi.fn().mockResolvedValue({ data: null, error: null }),
     togglePostLike: vi.fn().mockResolvedValue({ data: true, error: null }),
     getPostComments: vi.fn().mockResolvedValue({ data: [], error: null }),
     addPostComment: vi.fn().mockResolvedValue({ data: null, error: null }),
@@ -46,10 +49,15 @@ import {
   getFriendRequests,
   searchUsers,
   sendFriendRequest,
+  respondToFriendRequest,
+  cancelFriendRequest,
   removeFriend,
   getFeedPosts,
   getRecentTransactionsForPost,
   createPost,
+  updatePost,
+  uploadPostImage,
+  deletePostImage,
   togglePostLike,
   getPostComments,
   addPostComment,
@@ -102,6 +110,9 @@ async function renderFeedAsUser() {
     error: null,
   })
   createPost.mockResolvedValue({ data: null, error: null })
+  updatePost.mockResolvedValue({ data: null, error: null })
+  uploadPostImage.mockResolvedValue({ data: null, error: null })
+  deletePostImage.mockResolvedValue({ data: null, error: null })
   togglePostLike.mockResolvedValue({ data: true, error: null })
   getPostComments.mockResolvedValue({ data: [], error: null })
   addPostComment.mockResolvedValue({ data: null, error: null })
@@ -113,7 +124,7 @@ async function renderFeedAsUser() {
 // Fake in-memory data the mocked service functions return; tests mutate
 // this then trigger the page's own refresh path.
 let mockFriends = []
-let mockRequests = { incoming: [], outgoing: [] }
+let mockRequests = { incoming: [], outgoing: [], declined: [] }
 
 function resetFriendsData() {
   mockFriends = [
@@ -128,12 +139,22 @@ function resetFriendsData() {
     outgoing: [
       { id: 'req-2', user_id: 'u-daniel', from_user: MOCK_USER.id, to_user: 'u-daniel', full_name: 'Daniel Wong', avatar_url: null },
     ],
+    declined: [
+      { id: 'req-3', user_id: 'u-priya', from_user: MOCK_USER.id, to_user: 'u-priya', status: 'declined', full_name: 'Priya Raman', avatar_url: null },
+    ],
   }
   // Live mocks: read the module-level variables on each call so tests can
   // mutate the "database" and have the page's refresh see the new state.
   getFriends.mockImplementation(() => Promise.resolve({ data: mockFriends, error: null }))
   getFriendRequests.mockImplementation(() =>
-    Promise.resolve({ data: { incoming: mockRequests.incoming, outgoing: mockRequests.outgoing }, error: null })
+    Promise.resolve({
+      data: {
+        incoming: mockRequests.incoming,
+        outgoing: mockRequests.outgoing,
+        declined: mockRequests.declined,
+      },
+      error: null,
+    })
   )
   searchUsers.mockResolvedValue({ data: [], error: null })
   sendFriendRequest.mockResolvedValue({ data: null, error: null })
@@ -313,6 +334,8 @@ describe('Community feed', () => {
       within(jasonPost).getByRole('button', { name: /toggle comments/i }).textContent
     ).toContain('3')
     expect(within(jasonPost).getByLabelText('Write a comment').value).toBe('')
+    // Top toast confirms the comment
+    expect(await screen.findByText(/comment added/i)).toBeInTheDocument()
   })
 
   it('comment errors render inline: fetch failure and submit failure keeps typed text', async () => {
@@ -363,23 +386,335 @@ describe('Community feed', () => {
     expect(within(dialog).getByLabelText(/hide the amount/i)).toBeInTheDocument()
     await user.click(within(dialog).getByLabelText(/hide the amount/i))
 
-    // The insert lands in the fake DB before the Post click resolves, so
-    // the page's feed refresh sees the new row.
+    // The insert lands in the fake DB before confirming, so the feed
+    // refresh after createPost sees the new row.
     mockFeedPosts.unshift({
       id: 'p-new', author_id: MOCK_USER.id, author_name: 'Shou Xian', avatar_url: null,
       content: 'My first post', transaction_id: 'tx-nasi', hide_amount: true, amount: null,
       like_count: 0, comment_count: 0, created_at: new Date().toISOString(),
     })
+
+    // TC-FD-05: Post → confirmation dialog opens first (green positive
+    // theme), nothing sent yet
     await user.click(within(dialog).getByRole('button', { name: 'Post' }))
+    const confirm = screen.getByRole('alertdialog')
+    expect(within(confirm).getByText(/publish this post\?/i)).toBeInTheDocument()
+    expect(confirm.querySelector('span.rounded-full').className).toContain('income')
+    expect(within(confirm).getByRole('button', { name: 'Post' }).className).toContain('income')
+    expect(createPost).not.toHaveBeenCalled()
+    await user.click(within(confirm).getByRole('button', { name: 'Post' }))
 
     // Real insert with the right payload, then a feed refresh
     expect(createPost).toHaveBeenCalledWith(MOCK_USER.id, {
       content: 'My first post',
       transactionId: 'tx-nasi',
       hideAmount: true,
+      imageUrl: null,
     })
     expect(await screen.findByText('My first post')).toBeInTheDocument()
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    // Success toast + both dialogs close
+    expect(await screen.findByText(/post shared successfully/i)).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    })
+    expect(screen.queryByRole('dialog', { name: 'New Post' })).not.toBeInTheDocument()
+  })
+
+  it('photo preview renders and Remove clears it', async () => {
+    // jsdom URL.createObjectURL is unimplemented — stub it
+    URL.createObjectURL = vi.fn(() => 'blob:preview-1')
+    URL.revokeObjectURL = vi.fn()
+    const user = userEvent.setup()
+    await renderFeedAsUser()
+
+    await user.click(screen.getByRole('button', { name: /write a post/i }))
+    const dialog = screen.getByRole('dialog', { name: 'New Post' })
+    await user.type(within(dialog).getByLabelText("What's on your mind?"), 'Photo post')
+
+    // Select a photo via the hidden gallery input
+    const file = new File(['fake-image-bytes'], 'sunset.jpg', { type: 'image/jpeg' })
+    await user.upload(within(dialog).getByLabelText('Choose photo from gallery'), file)
+
+    // Preview shows with the Remove button AND the swap controls stay
+    // visible beside it (one-tap replace/retake, Pass 2 #2)
+    const preview = await within(dialog).findByRole('img', { name: /photo to attach/i })
+    expect(preview).toHaveAttribute('src', 'blob:preview-1')
+    expect(within(dialog).getByRole('button', { name: 'Remove photo' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Choose from Gallery' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Retake Photo' })).toBeInTheDocument()
+
+    // Swapping the photo via the visible Gallery control works
+    const file2 = new File(['other-bytes'], 'other.png', { type: 'image/png' })
+    await user.upload(within(dialog).getByLabelText('Choose photo from gallery'), file2)
+    const preview2 = await within(dialog).findByRole('img', { name: /photo to attach/i })
+    expect(preview2).toHaveAttribute('src', 'blob:preview-1') // stub returns same URL
+
+    // Remove clears the preview and brings the plain buttons back
+    await user.click(within(dialog).getByRole('button', { name: 'Remove photo' }))
+    expect(within(dialog).queryByRole('img', { name: /photo to attach/i })).not.toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Gallery' })).toBeInTheDocument()
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview-1')
+  })
+
+  it('publishing with a photo uploads it and passes image_url to createPost', async () => {
+    URL.createObjectURL = vi.fn(() => 'blob:preview-2')
+    URL.revokeObjectURL = vi.fn()
+    const user = userEvent.setup()
+    await renderFeedAsUser()
+    uploadPostImage.mockResolvedValueOnce({
+      data: { publicUrl: 'https://example.supabase.co/post-images/me/photo.jpg', path: 'me/photo.jpg' },
+      error: null,
+    })
+
+    await user.click(screen.getByRole('button', { name: /write a post/i }))
+    const dialog = screen.getByRole('dialog', { name: 'New Post' })
+    await user.type(within(dialog).getByLabelText("What's on your mind?"), 'My photo post')
+
+    const file = new File(['fake-image-bytes'], 'sunset.jpg', { type: 'image/jpeg' })
+    await user.upload(within(dialog).getByLabelText('Choose photo from gallery'), file)
+    await within(dialog).findByRole('img', { name: /photo to attach/i })
+
+    // Confirm publish (Post → confirm dialog → Post)
+    await user.click(within(dialog).getByRole('button', { name: 'Post' }))
+    const confirm = screen.getByRole('alertdialog')
+    await user.click(within(confirm).getByRole('button', { name: 'Post' }))
+
+    expect(uploadPostImage).toHaveBeenCalled()
+    expect(createPost).toHaveBeenCalledWith(MOCK_USER.id, expect.objectContaining({
+      content: 'My photo post',
+      imageUrl: 'https://example.supabase.co/post-images/me/photo.jpg',
+    }))
+  })
+
+  it('FULL pipeline: photo post publishes, feed refreshes from server, PostCard renders it', async () => {
+    URL.createObjectURL = vi.fn(() => 'blob:full-1')
+    URL.revokeObjectURL = vi.fn()
+    const user = userEvent.setup()
+    await renderFeedAsUser()
+
+    // The server will return the new post (with its photo) after publish
+    uploadPostImage.mockResolvedValueOnce({
+      data: {
+        publicUrl: 'https://example.supabase.co/storage/v1/object/public/post-images/u1/live.jpg',
+        path: 'u1/live.jpg',
+      },
+      error: null,
+    })
+
+    await user.click(screen.getByRole('button', { name: /write a post/i }))
+    const dialog = screen.getByRole('dialog', { name: 'New Post' })
+    await user.type(within(dialog).getByLabelText("What's on your mind?"), 'Live photo post')
+
+    const file = new File(['live-bytes'], 'live.jpg', { type: 'image/jpeg' })
+    await user.upload(within(dialog).getByLabelText('Choose photo from gallery'), file)
+    await within(dialog).findByRole('img', { name: /photo to attach/i })
+
+    // The "server DB" gets the new post before the refresh that publish
+    // triggers — mirroring how insert lands before getFeedPosts re-runs.
+    mockFeedPosts.unshift({
+      id: 'p-live', author_id: MOCK_USER.id, author_name: 'Shou Xian', avatar_url: null,
+      content: 'Live photo post', transaction_id: null, hide_amount: false, amount: null,
+      image_url: 'https://example.supabase.co/storage/v1/object/public/post-images/u1/live.jpg',
+      like_count: 0, comment_count: 0, created_at: new Date().toISOString(),
+    })
+
+    // Confirm publish: Post → green confirm → Post
+    await user.click(within(dialog).getByRole('button', { name: 'Post' }))
+    const confirm = screen.getByRole('alertdialog')
+    await user.click(within(confirm).getByRole('button', { name: 'Post' }))
+
+    // The contract: upload ran with the File, createPost received the
+    // EXACT publicUrl from the upload result
+    expect(uploadPostImage).toHaveBeenCalledWith(MOCK_USER.id, file)
+    expect(createPost).toHaveBeenCalledWith(MOCK_USER.id, expect.objectContaining({
+      content: 'Live photo post',
+      imageUrl: 'https://example.supabase.co/storage/v1/object/public/post-images/u1/live.jpg',
+    }))
+
+    // getFeedPosts re-ran (server-truth refresh after publish) and the
+    // feed now renders the new post WITH its photo via PostCard
+    const post = await screen.findByLabelText('Post by Shou Xian')
+    expect(await within(post).findByText(/live photo post/i)).toBeInTheDocument()
+    const img = await within(post).findByRole('img', { name: /photo attached by shou xian/i })
+    expect(img).toHaveAttribute('src', 'https://example.supabase.co/storage/v1/object/public/post-images/u1/live.jpg')
+    // Success toast and closed modals
+    expect(await screen.findByText(/post shared successfully/i)).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
+
+  it('upload failure aborts createPost — no photoless post, error shown, draft kept', async () => {
+    URL.createObjectURL = vi.fn(() => 'blob:fail-1')
+    URL.revokeObjectURL = vi.fn()
+    const user = userEvent.setup()
+    await renderFeedAsUser()
+    uploadPostImage.mockResolvedValueOnce({
+      data: null,
+      error: { message: 'Photo upload failed — please try again.' },
+    })
+
+    await user.click(screen.getByRole('button', { name: /write a post/i }))
+    const dialog = screen.getByRole('dialog', { name: 'New Post' })
+    await user.type(within(dialog).getByLabelText("What's on your mind?"), 'Doomed photo post')
+
+    const file = new File(['doomed-bytes'], 'doomed.jpg', { type: 'image/jpeg' })
+    await user.upload(within(dialog).getByLabelText('Choose photo from gallery'), file)
+    await within(dialog).findByRole('img', { name: /photo to attach/i })
+
+    // Confirm publish — the upload fails
+    await user.click(within(dialog).getByRole('button', { name: 'Post' }))
+    const confirm = screen.getByRole('alertdialog')
+    await user.click(within(confirm).getByRole('button', { name: 'Post' }))
+
+    // createPost must NEVER run — the post is not silently published
+    // without its photo
+    expect(createPost).not.toHaveBeenCalled()
+
+    // The exact upload error is visible in the composer, which stays
+    // open with the caption and photo intact for retry
+    expect(await within(dialog).findByText(/photo upload failed — please try again\./i)).toBeInTheDocument()
+    expect(within(dialog).getByLabelText("What's on your mind?").value).toBe('Doomed photo post')
+    expect(within(dialog).getByRole('img', { name: /photo to attach/i })).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    })
+    // No toast (nothing was published), no feed refresh call for publish
+    expect(screen.queryByText(/post shared successfully/i)).not.toBeInTheDocument()
+  })
+
+  it('PostCard renders the attached photo when image_url is present', async () => {
+    // Render with a seed post that carries a photo
+    mockFeedPosts = [
+      {
+        id: 'p-photo', author_id: 'u-wei-jeng', author_name: 'Wei Jeng', avatar_url: null,
+        content: 'Sunset at the mamak', transaction_id: null, hide_amount: false, amount: null,
+        image_url: 'https://example.supabase.co/post-images/u1/pic.jpg',
+        like_count: 1, comment_count: 0, created_at: new Date().toISOString(),
+      },
+    ]
+    getFeedPosts.mockImplementation(() => Promise.resolve({ data: [...mockFeedPosts], error: null }))
+    getRecentTransactionsForPost.mockResolvedValue({ data: [], error: null })
+    supabase.auth.getSession.mockResolvedValueOnce({ data: { session: { user: MOCK_USER } } })
+    render(withProviders(<Community />))
+    await screen.findByText(/sunset at the mamak/i)
+
+    const post = screen.getByLabelText('Post by Wei Jeng')
+    const img = within(post).getByRole('img', { name: /photo attached by wei jeng/i })
+    expect(img).toHaveAttribute('src', 'https://example.supabase.co/post-images/u1/pic.jpg')
+    expect(img).toHaveAttribute('loading', 'lazy')
+
+    // A friend's post has NO edit-photo affordance
+    expect(within(post).queryByRole('button', { name: 'Edit photo' })).not.toBeInTheDocument()
+  })
+
+  it("author's own post can replace its photo: upload + updatePost + toast", async () => {
+    URL.createObjectURL = vi.fn(() => 'blob:edit-1')
+    URL.revokeObjectURL = vi.fn()
+    const user = userEvent.setup()
+    // One own post with a photo + one friend post (must NOT get the button)
+    mockFeedPosts = [
+      {
+        id: 'p-own', author_id: MOCK_USER.id, author_name: 'Shou Xian', avatar_url: null,
+        content: 'My photo post', transaction_id: null, hide_amount: false, amount: null,
+        image_url: 'https://example.supabase.co/storage/v1/object/public/post-images/u1/old.jpg',
+        like_count: 0, comment_count: 0, created_at: new Date().toISOString(),
+      },
+      {
+        id: 'p-friend', author_id: 'u-wei-jeng', author_name: 'Wei Jeng', avatar_url: null,
+        content: 'Friend post', transaction_id: null, hide_amount: false, amount: null,
+        like_count: 1, comment_count: 0, created_at: new Date().toISOString(),
+      },
+    ]
+    getFeedPosts.mockImplementation(() => Promise.resolve({ data: [...mockFeedPosts], error: null }))
+    getRecentTransactionsForPost.mockResolvedValue({ data: [], error: null })
+    supabase.auth.getSession.mockResolvedValueOnce({ data: { session: { user: MOCK_USER } } })
+    render(withProviders(<Community />))
+    await screen.findByText(/my photo post/i)
+
+    // Own post shows the Edit Photo button; friend post does not
+    const ownPost = screen.getByLabelText('Post by Shou Xian')
+    const friendPost = screen.getByLabelText('Post by Wei Jeng')
+    expect(within(ownPost).getByRole('button', { name: 'Edit photo' })).toBeInTheDocument()
+    expect(within(friendPost).queryByRole('button', { name: 'Edit photo' })).not.toBeInTheDocument()
+
+    // Open the edit-photo modal, pick a new photo, Save → green confirm
+    await user.click(within(ownPost).getByRole('button', { name: 'Edit photo' }))
+    const dialog = screen.getByRole('dialog', { name: 'Edit Photo' })
+    const file = new File(['new-bytes'], 'new.jpg', { type: 'image/jpeg' })
+    await user.upload(within(dialog).getByLabelText('Choose photo from gallery'), file)
+    await within(dialog).findByText(/new photo selected — save to apply\./i)
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    const confirm = screen.getByRole('alertdialog')
+    expect(confirm).toHaveAttribute('aria-label', 'Update this post’s photo?')
+    expect(updatePost).not.toHaveBeenCalled()
+
+    uploadPostImage.mockResolvedValueOnce({
+      data: {
+        publicUrl: 'https://example.supabase.co/storage/v1/object/public/post-images/u1/new.jpg',
+        path: 'u1/new.jpg',
+      },
+      error: null,
+    })
+    // The DB reflects the change before the refresh
+    mockFeedPosts[0] = {
+      ...mockFeedPosts[0],
+      image_url: 'https://example.supabase.co/storage/v1/object/public/post-images/u1/new.jpg',
+    }
+    await user.click(within(confirm).getByRole('button', { name: 'Save Photo' }))
+
+    expect(uploadPostImage).toHaveBeenCalled()
+    expect(updatePost).toHaveBeenCalledWith(
+      'p-own',
+      MOCK_USER.id,
+      expect.objectContaining({
+        imageUrl: 'https://example.supabase.co/storage/v1/object/public/post-images/u1/new.jpg',
+      })
+    )
+    // Old file cleaned up + toast shown
+    expect(deletePostImage).toHaveBeenCalledWith('u1/old.jpg')
+    expect(await screen.findByText(/post photo updated/i)).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    })
+  })
+
+  it("author's own post can remove its photo: red confirm + toast", async () => {
+    const user = userEvent.setup()
+    mockFeedPosts = [
+      {
+        id: 'p-own2', author_id: MOCK_USER.id, author_name: 'Shou Xian', avatar_url: null,
+        content: 'Removal target', transaction_id: null, hide_amount: false, amount: null,
+        image_url: 'https://example.supabase.co/storage/v1/object/public/post-images/u1/old.jpg',
+        like_count: 0, comment_count: 0, created_at: new Date().toISOString(),
+      },
+    ]
+    getFeedPosts.mockImplementation(() => Promise.resolve({ data: [...mockFeedPosts], error: null }))
+    getRecentTransactionsForPost.mockResolvedValue({ data: [], error: null })
+    supabase.auth.getSession.mockResolvedValueOnce({ data: { session: { user: MOCK_USER } } })
+    render(withProviders(<Community />))
+    await screen.findByText(/removal target/i)
+
+    const ownPost = screen.getByLabelText('Post by Shou Xian')
+    await user.click(within(ownPost).getByRole('button', { name: 'Edit photo' }))
+    const dialog = screen.getByRole('dialog', { name: 'Edit Photo' })
+    await user.click(within(dialog).getByRole('button', { name: 'Remove Photo' }))
+    await within(dialog).findByText(/photo will be removed when you save\./i)
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    // RED destructive theme for removal
+    const confirm = screen.getByRole('alertdialog')
+    expect(within(confirm).getByText(/remove this photo\?/i)).toBeInTheDocument()
+    expect(confirm.querySelector('span.rounded-full').className).toContain('expense')
+
+    mockFeedPosts[0] = { ...mockFeedPosts[0], image_url: null }
+    await user.click(within(confirm).getByRole('button', { name: 'Remove Photo' }))
+
+    expect(updatePost).toHaveBeenCalledWith(
+      'p-own2',
+      MOCK_USER.id,
+      expect.objectContaining({ imageUrl: null })
+    )
+    expect(await screen.findByText(/post photo removed/i)).toBeInTheDocument()
   })
 
   it('keeps the composer open with an inline error when creating fails', async () => {
@@ -394,10 +729,16 @@ describe('Community feed', () => {
     const dialog = screen.getByRole('dialog', { name: 'New Post' })
     await user.type(within(dialog).getByLabelText("What's on your mind?"), 'Doomed post')
     await user.click(within(dialog).getByRole('button', { name: 'Post' }))
+    // Confirm in the dialog (same label "Post")
+    const confirm = screen.getByRole('alertdialog')
+    await user.click(within(confirm).getByRole('button', { name: 'Post' }))
 
     expect(await within(dialog).findByText(/could not publish your post\./i)).toBeInTheDocument()
-    // Nothing typed is lost; the dialog stays open
+    // Nothing typed is lost; the composer stays open, confirm closed
     expect(within(dialog).getByLabelText("What's on your mind?").value).toBe('Doomed post')
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    })
   })
 
   it('searches all transactions to attach older ones', async () => {
@@ -440,35 +781,51 @@ describe('Friends page', () => {
     expect(screen.getByText(/my friends \(3\)/i)).toBeInTheDocument()
   })
 
-  it('accepts an incoming request into the friends list', async () => {
+  it('accepts an incoming request: confirm dialog → loading → toast + refresh', async () => {
     const user = userEvent.setup()
     await renderFriendsAsUser()
 
-    // Accept: service updates the row, then the page refreshes both lists
+    // Tap Accept → confirmation dialog opens first, nothing sent yet
+    await user.click(screen.getByRole('button', { name: /accept/i }))
+    const dialog = screen.getByRole('alertdialog')
+    expect(within(dialog).getByText(/accept siti nurhaliza's request\?/i)).toBeInTheDocument()
+    expect(respondToFriendRequest).not.toHaveBeenCalled()
+
+    // The fake DB reflects the accept before confirming, so the refresh
+    // after the backend call sees the new state.
     mockFriends.push({ friend_id: 'u-siti', full_name: 'Siti Nurhaliza', avatar_url: null })
     mockRequests.incoming = []
-    await user.click(screen.getByRole('button', { name: /accept/i }))
 
+    await user.click(within(dialog).getByRole('button', { name: 'Accept' }))
+    expect(respondToFriendRequest).toHaveBeenCalledWith('req-1', 'accepted')
+
+    // Lists refresh and the success toast appears
     await screen.findByText(/my friends \(4\)/i)
-    expect(screen.queryByText(/friend requests/i)).not.toBeInTheDocument()
+    expect(await screen.findByText(/you are now friends with siti nurhaliza/i)).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     expect(getFriendRequests).toHaveBeenCalled()
   })
 
-  it('declines an incoming request', async () => {
+  it('declines an incoming request: confirm → toast, row removed', async () => {
     const user = userEvent.setup()
     await renderFriendsAsUser()
 
-    mockRequests.incoming = []
     await user.click(screen.getByRole('button', { name: /decline/i }))
+    const dialog = screen.getByRole('alertdialog')
+    expect(within(dialog).getByText(/decline siti nurhaliza's request\?/i)).toBeInTheDocument()
 
-    // Wait for the async refresh to remove the row, then assert
+    mockRequests.incoming = []
+    await user.click(within(dialog).getByRole('button', { name: 'Decline' }))
+    expect(respondToFriendRequest).toHaveBeenCalledWith('req-1', 'declined')
+
+    expect(await screen.findByText(/friend request from siti nurhaliza declined/i)).toBeInTheDocument()
     await waitFor(() => {
       expect(screen.queryByText('Siti Nurhaliza')).not.toBeInTheDocument()
     })
     expect(screen.getByText(/my friends \(3\)/i)).toBeInTheDocument()
   })
 
-  it('removes a friend via remove_friend RPC after confirming', async () => {
+  it('removes a friend via remove_friend RPC: confirm → loading → toast', async () => {
     const user = userEvent.setup()
     await renderFriendsAsUser()
 
@@ -485,10 +842,11 @@ describe('Friends page', () => {
 
     expect(removeFriend).toHaveBeenCalledWith('u-wei-jeng')
     await screen.findByText(/my friends \(2\)/i)
+    expect(await screen.findByText(/removed wei jeng from friends/i)).toBeInTheDocument()
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   })
 
-  it('shows an inline error and keeps the friend when removal fails', async () => {
+  it('shows an error toast and keeps the friend when removal fails', async () => {
     const user = userEvent.setup()
     await renderFriendsAsUser()
     removeFriend.mockResolvedValueOnce({
@@ -500,8 +858,9 @@ describe('Friends page', () => {
     const dialog = screen.getByRole('alertdialog')
     await user.click(within(dialog).getByRole('button', { name: 'Remove Friend' }))
 
-    // Error banner appears, dialog closes, friend list is untouched
-    expect(await screen.findByText(/could not remove friend right now\./i)).toBeInTheDocument()
+    // Error appears in BOTH the top toast and the page error banner
+    const messages = await screen.findAllByText(/could not remove friend right now\./i)
+    expect(messages.length).toBe(2)
     await waitFor(() => {
       expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     })
@@ -509,23 +868,92 @@ describe('Friends page', () => {
     expect(screen.getByText('Wei Jeng')).toBeInTheDocument()
   })
 
-  it('cancels an outgoing request', async () => {
+  it('cancels an outgoing request with the exact request UUID', async () => {
     const user = userEvent.setup()
     await renderFriendsAsUser()
 
     await user.click(screen.getByRole('button', { name: /cancel/i }))
+    const dialog = screen.getByRole('alertdialog')
+    expect(within(dialog).getByText(/cancel request to daniel wong\?/i)).toBeInTheDocument()
 
+    mockRequests.outgoing = []
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel Request' }))
+
+    // The REAL friend_requests.id — never a placeholder like "pending-…"
+    expect(cancelFriendRequest).toHaveBeenCalledWith('req-2')
+    expect(await screen.findByText(/friend request to daniel wong cancelled/i)).toBeInTheDocument()
     await waitFor(() => {
       expect(screen.queryByText(/requests sent/i)).not.toBeInTheDocument()
     })
     expect(screen.queryByText('Daniel Wong')).not.toBeInTheDocument()
   })
 
-  it('searches real profiles and sends a friend request', async () => {
+  it('renders declined requests with a Rejected badge and re-request flow', async () => {
+    const user = userEvent.setup()
+    await renderFriendsAsUser()
+
+    // The declined request shows under Rejected with a badge + button
+    const rejectedSection = screen.getByText(/rejected \(1\)/i).closest('section')
+    expect(within(rejectedSection).getByText('Priya Raman')).toBeInTheDocument()
+    expect(within(rejectedSection).getByText('Rejected')).toBeInTheDocument()
+    expect(within(rejectedSection).getByRole('button', { name: /re-request/i })).toBeInTheDocument()
+
+    // Re-request → green confirm dialog (positive icon = CheckCircle2)
+    await user.click(within(rejectedSection).getByRole('button', { name: /re-request/i }))
+    const dialog = screen.getByRole('alertdialog')
+    expect(within(dialog).getByText(/send another request to priya raman\?/i)).toBeInTheDocument()
+    expect(sendFriendRequest).not.toHaveBeenCalled()
+
+    // The fake DB moves the row back to pending before the refresh
+    mockRequests.declined = []
+    mockRequests.outgoing.push({
+      id: 'req-3', user_id: 'u-priya', from_user: MOCK_USER.id, to_user: 'u-priya',
+      full_name: 'Priya Raman', avatar_url: null,
+    })
+    await user.click(within(dialog).getByRole('button', { name: 'Send Request' }))
+    expect(sendFriendRequest).toHaveBeenCalledWith(MOCK_USER.id, 'u-priya')
+
+    // Toast + the row reappears under Requests Sent as pending
+    expect(await screen.findByText(/friend request sent to priya raman/i)).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.queryByText(/rejected \(/i)).not.toBeInTheDocument()
+    })
+    expect(screen.getByText(/requests sent \(2\)/i)).toBeInTheDocument()
+  })
+
+  it('positive dialogs are green-themed and destructive dialogs red', async () => {
+    const user = userEvent.setup()
+    await renderFriendsAsUser()
+
+    // Positive (accept): green accent on the icon chip + green confirm button
+    await user.click(screen.getByRole('button', { name: /accept/i }))
+    let dialog = screen.getByRole('alertdialog')
+    const positiveIcon = dialog.querySelector('span.rounded-full')
+    expect(positiveIcon.className).toContain('income')
+    const positiveButton = within(dialog).getByRole('button', { name: 'Accept' })
+    expect(positiveButton.className).toContain('income')
+    // Cancel out of it (danger dialogs block Escape while not loading — fine)
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+
+    // Destructive (remove): red accent on both icon chip and button
+    await user.click(screen.getAllByRole('button', { name: /remove/i })[0])
+    dialog = screen.getByRole('alertdialog')
+    const dangerIcon = dialog.querySelector('span.rounded-full')
+    expect(dangerIcon.className).toContain('expense')
+    const dangerButton = within(dialog).getByRole('button', { name: 'Remove Friend' })
+    expect(dangerButton.className).toContain('expense')
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+  })
+
+  it('searches profiles, sends a request via confirm, closes modal + toast', async () => {
     const user = userEvent.setup()
     await renderFriendsAsUser()
     searchUsers.mockResolvedValue({
       data: [{ id: 'u-priya', full_name: 'Priya Raman', avatar_url: null }],
+      error: null,
+    })
+    sendFriendRequest.mockResolvedValue({
+      data: { id: 'req-priya', from_user: MOCK_USER.id, to_user: 'u-priya', created_at: new Date().toISOString() },
       error: null,
     })
 
@@ -536,13 +964,51 @@ describe('Friends page', () => {
     expect(await within(dialog).findByText('Priya Raman')).toBeInTheDocument()
     expect(searchUsers).toHaveBeenCalledWith('priya', MOCK_USER.id)
 
+    // Tap Add → confirmation dialog (TC-FR-04), send only on confirm
     await user.click(within(dialog).getByRole('button', { name: /^add$/i }))
+    const confirm = screen.getByRole('alertdialog')
+    expect(within(confirm).getByText(/send friend request to priya raman\?/i)).toBeInTheDocument()
+    expect(sendFriendRequest).not.toHaveBeenCalled()
+
+    // The fake DB gets the new outgoing row before refresh
+    mockRequests.outgoing.push({
+      id: 'req-priya', user_id: 'u-priya', from_user: MOCK_USER.id, to_user: 'u-priya',
+      full_name: 'Priya Raman', avatar_url: null,
+    })
+    await user.click(within(confirm).getByRole('button', { name: 'Send Request' }))
     expect(sendFriendRequest).toHaveBeenCalledWith(MOCK_USER.id, 'u-priya')
 
-    // The user moves out of the search results and appears as pending
+    // Toast shows, Add Friend modal closed, request appears as pending
+    expect(await screen.findByText(/friend request sent to priya raman/i)).toBeInTheDocument()
     await waitFor(() => {
-      expect(within(dialog).queryByText('Priya Raman')).not.toBeInTheDocument()
+      expect(screen.queryByRole('dialog', { name: 'Add Friend' })).not.toBeInTheDocument()
     })
     expect(screen.getByText(/requests sent \(2\)/i)).toBeInTheDocument()
+  })
+
+  it('blocks adding an existing friend or pending request in search', async () => {
+    const user = userEvent.setup()
+    await renderFriendsAsUser()
+    // Wei Jeng is an accepted friend; Siti has an incoming pending request
+    searchUsers.mockResolvedValue({
+      data: [
+        { id: 'u-wei-jeng', full_name: 'Wei Jeng', avatar_url: null },
+        { id: 'u-siti', full_name: 'Siti Nurhaliza', avatar_url: null },
+      ],
+      error: null,
+    })
+
+    await user.click(screen.getAllByRole('button', { name: /add friend/i })[0])
+    const dialog = screen.getByRole('dialog', { name: 'Add Friend' })
+    await user.type(within(dialog).getByLabelText('Search users to add'), 'e')
+
+    // Both render with disabled chips, no Add button, nothing sent
+    const list = await within(dialog).findByText('Wei Jeng')
+    expect(within(dialog).getByText('Siti Nurhaliza')).toBeInTheDocument()
+    expect(within(dialog).getAllByText('Friends')).toHaveLength(1)
+    expect(within(dialog).getAllByText('Pending')).toHaveLength(1)
+    expect(within(dialog).queryByRole('button', { name: /^add$/i })).not.toBeInTheDocument()
+    expect(sendFriendRequest).not.toHaveBeenCalled()
+    expect(list).toBeInTheDocument()
   })
 })

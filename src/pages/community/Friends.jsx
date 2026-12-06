@@ -1,14 +1,15 @@
 /**
- * Friends page (Steps 1 & 2 live): the accepted friends list, incoming
- * and outgoing requests, and the Add Friend search all read/write
- * Supabase via socialService. Remove Friend stays visual-only until
- * Step 3 wires a real unfriend function.
+ * Friends page. All lists and actions are live (Supabase via
+ * socialService). Every action (TC-FR-04…08) follows the same flow:
+ * confirm dialog → loading spinner until the backend request AND the
+ * list refresh both complete → dialog closes → top toast confirmation.
  */
-import { useCallback, useEffect, useState } from 'react'
-import { Check, Search, UserMinus, UserPlus, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Check, Loader2, Search, UserMinus, UserPlus, X } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
 import Modal from '../../components/common/Modal'
 import ConfirmDialog from '../../components/common/ConfirmDialog'
+import Toast from '../../components/common/Toast'
 import Button from '../../components/common/Button'
 import { Avatar } from '../../components/common/Navbar'
 import { useFab } from '../../components/common/FabContext'
@@ -23,6 +24,8 @@ import {
   removeFriend,
 } from '../../services/socialService'
 
+/** One pending confirmation, describing which action to run on confirm:
+    { kind, target } where target carries the ids/names the action needs. */
 function FriendRow({ name, subtitle, actions }) {
   return (
     <li className="flex items-center gap-3 px-4 py-3 transition hover:bg-primary-light/15">
@@ -60,24 +63,32 @@ function ActionButton({ label, onClick, tone = 'primary', icon: Icon, disabled }
 
 /**
  * Add Friend modal — searches real profiles via `searchUsers` and sends
- * real friend requests. `sentTo` (a Set of user ids) hides users already
- * requested in this session so the UI does not offer them again.
+ * real friend requests. Users already in `friends` show a "Friends" chip;
+ * users with a pending request (either direction) show "Pending" — both
+ * disabled so they cannot be re-added.
  */
-function AddFriendModal({ open, onClose, currentUserId, sentTo, onRequest }) {
+function AddFriendModal({
+  open,
+  onClose,
+  currentUserId,
+  friendIds,
+  pendingUserIds,
+  onConfirmedSend,
+  busy,
+}) {
   const [query, setQuery] = useState('')
   const [results, setResults] = useState(null) // null = no search yet
   const [searching, setSearching] = useState(false)
   const [requestError, setRequestError] = useState(null)
 
-  // Debounced search: run once typing settles (300ms) instead of per keystroke
+  // Debounced search: run once typing settles (300ms) instead of per
+  // keystroke. Resetting the previous results/error happens in the input's
+  // onChange handler (not synchronously in the effect) to avoid cascading
+  // renders; the effect itself only schedules the async search.
   useEffect(() => {
     if (!open) return
-    setRequestError(null)
     const trimmed = query.trim()
-    if (!trimmed) {
-      setResults(null)
-      return
-    }
+    if (!trimmed) return
     const timer = setTimeout(async () => {
       setSearching(true)
       const { data, error } = await searchUsers(trimmed, currentUserId)
@@ -88,15 +99,25 @@ function AddFriendModal({ open, onClose, currentUserId, sentTo, onRequest }) {
     return () => clearTimeout(timer)
   }, [query, open, currentUserId])
 
-  async function handleRequest(user) {
+  function handleQueryChange(e) {
+    setQuery(e.target.value)
+    // New keystroke: stale results/errors must not linger above the list
     setRequestError(null)
-    const { error } = await sendFriendRequest(currentUserId, user.id)
-    if (error) {
-      setRequestError(error)
-      return
-    }
-    onRequest(user)
-    setResults((current) => current?.filter((u) => u.id !== user.id) ?? null)
+    if (!e.target.value.trim()) setResults(null)
+  }
+
+  function handleRequest(user) {
+    setRequestError(null)
+    // Pass a close-me callback so the parent can close THIS modal
+    // instance (page-level or FAB) once the request is sent.
+    onConfirmedSend(user, () => onClose?.())
+  }
+
+  /** Chip shown instead of the Add button for non-addable users. */
+  function statusFor(user) {
+    if (friendIds.has(user.id)) return 'Friends'
+    if (pendingUserIds.has(user.id)) return 'Pending'
+    return null
   }
 
   return (
@@ -110,7 +131,7 @@ function AddFriendModal({ open, onClose, currentUserId, sentTo, onRequest }) {
           <input
             type="search"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={handleQueryChange}
             placeholder="Search by name"
             aria-label="Search users to add"
             className="w-full rounded-full border border-primary-light bg-white py-2 pl-9 pr-4 text-sm text-ink placeholder-ink/40 outline-none transition focus:border-primary"
@@ -135,22 +156,33 @@ function AddFriendModal({ open, onClose, currentUserId, sentTo, onRequest }) {
           <p className="py-6 text-center text-sm text-ink/50">No users found.</p>
         ) : (
           <ul className="divide-y divide-primary-light/40">
-            {results
-              .filter((u) => !sentTo.has(u.id))
-              .map((user) => (
+            {results.map((user) => {
+              const status = statusFor(user)
+              return (
                 <li key={user.id} className="flex items-center gap-3 py-2">
                   <Avatar name={user.full_name} colorIndex={user.full_name.length % 4} />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium text-ink">{user.full_name}</p>
                   </div>
-                  <ActionButton label="Add" icon={UserPlus} onClick={() => handleRequest(user)} />
+                  {status ? (
+                    <span
+                      aria-label={`${status} — cannot add`}
+                      className="flex items-center gap-1.5 rounded-full bg-periwinkle/60 px-3 py-1.5 text-xs font-semibold text-ink/60"
+                    >
+                      {status === 'Friends' ? <Check size={14} /> : <Loader2 size={14} />}
+                      {status}
+                    </span>
+                  ) : (
+                    <ActionButton
+                      label="Add"
+                      icon={UserPlus}
+                      onClick={() => handleRequest(user)}
+                      disabled={busy}
+                    />
+                  )}
                 </li>
-              ))}
-            {results.length > 0 && results.every((u) => sentTo.has(u.id)) && (
-              <li className="py-4 text-center text-sm text-ink/50">
-                You have already sent requests to everyone found.
-              </li>
-            )}
+              )
+            })}
           </ul>
         )}
       </div>
@@ -161,17 +193,20 @@ function AddFriendModal({ open, onClose, currentUserId, sentTo, onRequest }) {
 export default function Friends() {
   const { user, loading: authLoading } = useAuth()
   const [modalOpen, setModalOpen] = useState(false)
-  // Friend pending removal — holds the id while the confirm dialog is open.
-  const [removing, setRemoving] = useState(null)
   const fab = useFab()
 
-  // Live data (Step 2). null = loading, [] = loaded-but-empty.
+  // Live data. null = loading, [] = loaded-but-empty.
   const [accepted, setAccepted] = useState(null)
-  const [requests, setRequests] = useState({ incoming: [], outgoing: [] })
+  const [requests, setRequests] = useState({ incoming: [], outgoing: [], declined: [] })
   const [listError, setListError] = useState(null)
-  const [sentTo, setSentTo] = useState(() => new Set())
-  // Outgoing request being cancelled (confirmation-free, id while in flight)
-  const [cancelling, setCancelling] = useState(null)
+
+  // Top toast: { message, tone } or null.
+  const [toast, setToast] = useState(null)
+
+  // Pending confirmation: { kind: 'send'|'cancel'|'decline'|'accept'|'remove',
+  // target: {…} } — see ACTION definitions at the bottom.
+  const [confirming, setConfirming] = useState(null)
+  const [actionBusy, setActionBusy] = useState(false)
 
   const refresh = useCallback(async () => {
     if (!user) return
@@ -180,18 +215,12 @@ export default function Friends() {
       getFriendRequests(user.id),
     ])
     if (friendsRes.error) setListError(friendsRes.error)
-    else {
-      setAccepted(friendsRes.data)
-      setListError(null)
-    }
+    else setAccepted(friendsRes.data)
     if (requestsRes.error) setListError(requestsRes.error)
     else setRequests(requestsRes.data)
   }, [user])
 
   useEffect(() => {
-    // authLoading true → still checking the session; wait, don't flash "loading"
-    // for logged-out visitors. When loading finishes without a user, show the
-    // login hint instead of staying stuck.
     if (authLoading || !user) return
     let cancelled = false
     getFriends(user.id).then(({ data, error }) => {
@@ -209,6 +238,15 @@ export default function Friends() {
     }
   }, [authLoading, user])
 
+  // Users that must not be re-added in search results. Memoized so the
+  // Sets keep a stable identity (raw `new Set` every render would loop
+  // the FAB effect below: new dep → setAction → re-render → new Set…).
+  const friendIds = useMemo(() => new Set((accepted ?? []).map((f) => f.friend_id)), [accepted])
+  const pendingUserIds = useMemo(
+    () => new Set([...requests.incoming, ...requests.outgoing].map((r) => r.user_id)),
+    [requests]
+  )
+
   // Register the Add Friend modal as this page's mobile FAB action.
   useEffect(() => {
     if (!user) return
@@ -217,85 +255,100 @@ export default function Friends() {
       content: (
         <AddFriendModal
           currentUserId={user.id}
-          sentTo={sentTo}
-          onRequest={(target) => {
-            setSentTo((prev) => new Set(prev).add(target.id))
-            setRequests((current) => ({
-              ...current,
-              outgoing: [
-                ...current.outgoing,
-                {
-                  id: `pending-${target.id}`,
-                  user_id: target.id,
-                  full_name: target.full_name,
-                  avatar_url: null,
-                },
-              ],
-            }))
-          }}
+          friendIds={friendIds}
+          pendingUserIds={pendingUserIds}
+          onConfirmedSend={handleConfirmedSend}
+          busy={actionBusy}
         />
       ),
     })
     return () => fab?.setAction(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, sentTo])
+  }, [user, friendIds, pendingUserIds, actionBusy])
 
-  // ---- actions ----
-  async function handleRespond(requestId, status) {
+  // ---- shared action runner: confirm → busy until backend + refresh → toast ----
+  async function runAction({ perform, successMessage, onSuccess }) {
+    setActionBusy(true)
     setListError(null)
-    const { error } = await respondToFriendRequest(requestId, status)
+    const { error } = await perform()
+    if (!error) await refresh() // lists update right as loading ends
+    setActionBusy(false)
     if (error) {
       setListError(error)
+      setConfirming(null)
+      setToast({ message: error.message, tone: 'error' })
       return
     }
-    await refresh() // accepted → new friend appears immediately in both lists
+    onSuccess?.()
+    setConfirming(null)
+    setToast({ message: successMessage, tone: 'success' })
   }
 
-  async function handleCancel(requestId) {
-    if (cancelling) return
-    setCancelling(requestId)
-    setListError(null)
-    const { error } = await cancelFriendRequest(requestId)
-    setCancelling(null)
-    if (error) {
-      setListError(error)
-      return
-    }
-    setRequests((current) => ({
-      ...current,
-      outgoing: current.outgoing.filter((r) => r.id !== requestId),
-    }))
+  function handleConfirmedSend(target, closeSelf) {
+    // The user already tapped "Add"; the confirm dialog wording is set
+    // here, the actual work runs on confirm. `closeSelf` closes whichever
+    // Add Friend modal instance initiated the request (page or FAB).
+    setConfirming({ kind: 'send', target, closeSelf })
   }
 
-  // Step 3: real unfriend via the remove_friend RPC; refresh on success
-  // so the list reflects the database, and surface failures inline.
-  const [removingBusy, setRemovingBusy] = useState(false)
-  async function handleRemove() {
-    if (!removing || removingBusy) return
-    setRemovingBusy(true)
-    setListError(null)
-    const { error } = await removeFriend(removing)
-    setRemovingBusy(false)
-    setRemoving(null)
-    if (error) {
-      // close the dialog and surface the failure in the page error banner
-      setListError(error)
-      return
-    }
-    setRemoving(null)
-    await refresh()
+  const ACTIONS = {
+    send: {
+      variant: 'positive',
+      title: `Send friend request to ${confirming?.target?.full_name}?`,
+      message: 'They will appear under Requests Sent until they respond.',
+      confirmLabel: 'Send Request',
+      perform: () => sendFriendRequest(user.id, confirming.target.id),
+      successMessage: `Friend request sent to ${confirming?.target?.full_name}`,
+      onSuccess: () => {
+        setModalOpen(false) // close the page-level Add Friend modal
+        confirming.closeSelf?.() // close the FAB instance if any
+      },
+    },
+    reRequest: {
+      variant: 'positive',
+      title: `Send another request to ${confirming?.target?.full_name}?`,
+      message: 'They previously declined your request. A new request will appear under Requests Sent until they respond.',
+      confirmLabel: 'Send Request',
+      perform: () => sendFriendRequest(user.id, confirming.target.user_id),
+      successMessage: `Friend request sent to ${confirming?.target?.full_name}`,
+    },
+    cancel: {
+      title: `Cancel request to ${confirming?.target?.full_name}?`,
+      message: 'They will no longer see your friend request.',
+      confirmLabel: 'Cancel Request',
+      perform: () => cancelFriendRequest(confirming.target.id),
+      successMessage: `Friend request to ${confirming?.target?.full_name} cancelled`,
+    },
+    decline: {
+      title: `Decline ${confirming?.target?.full_name}'s request?`,
+      message: 'They will be able to send you a new request later.',
+      confirmLabel: 'Decline',
+      perform: () => respondToFriendRequest(confirming.target.id, 'declined'),
+      successMessage: `Friend request from ${confirming?.target?.full_name} declined`,
+    },
+    accept: {
+      variant: 'positive',
+      title: `Accept ${confirming?.target?.full_name}'s request?`,
+      message: 'You will be able to see each other’s posts in the Community feed.',
+      confirmLabel: 'Accept',
+      perform: () => respondToFriendRequest(confirming.target.id, 'accepted'),
+      successMessage: `You are now friends with ${confirming?.target?.full_name}`,
+    },
+    remove: {
+      title: `Remove ${confirming?.target?.full_name}?`,
+      message: 'They will be removed from your friends list and you will no longer see each other’s posts. You can send them a new friend request later.',
+      confirmLabel: 'Remove Friend',
+      perform: () => removeFriend(confirming.target.friend_id),
+      successMessage: `Removed ${confirming?.target?.full_name} from friends`,
+    },
   }
 
-  const removingFriend = accepted?.find((f) => f.friend_id === removing)
-
-  const sectionClass =
-    'overflow-hidden rounded-card border border-primary-light/60 bg-white shadow-[0_8px_24px_rgba(17,17,17,0.08)]'
-  const headingClass =
-    'border-b border-primary-light/50 bg-primary-light/20 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-ink/60'
+  const active = confirming ? ACTIONS[confirming.kind] : null
 
   const loggedIn = !authLoading && !!user
   const incoming = requests.incoming
   const outgoing = requests.outgoing
+  const declined = requests.declined ?? []
 
   return (
     <MainLayout title="Friends">
@@ -308,6 +361,14 @@ export default function Friends() {
           <UserPlus size={18} />
           Add Friend
         </Button>
+
+        {toast && (
+          <Toast
+            message={toast.message}
+            tone={toast.tone}
+            onClose={() => setToast(null)}
+          />
+        )}
 
         {listError && (
           <div
@@ -341,13 +402,13 @@ export default function Friends() {
                         label="Accept"
                         icon={Check}
                         tone="success"
-                        onClick={() => handleRespond(f.id, 'accepted')}
+                        onClick={() => setConfirming({ kind: 'accept', target: f })}
                       />
                       <ActionButton
                         label="Decline"
                         icon={X}
                         tone="danger"
-                        onClick={() => handleRespond(f.id, 'declined')}
+                        onClick={() => setConfirming({ kind: 'decline', target: f })}
                       />
                     </div>
                   }
@@ -381,7 +442,7 @@ export default function Friends() {
                         label="Remove"
                         icon={UserMinus}
                         tone="ghost"
-                        onClick={() => setRemoving(f.friend_id)}
+                        onClick={() => setConfirming({ kind: 'remove', target: f })}
                       />
                     }
                   />
@@ -407,9 +468,44 @@ export default function Friends() {
                       label="Cancel"
                       icon={X}
                       tone="ghost"
-                      disabled={cancelling === f.id}
-                      onClick={() => handleCancel(f.id)}
+                      disabled={actionBusy}
+                      onClick={() => setConfirming({ kind: 'cancel', target: f })}
                     />
+                  }
+                />
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {/* Rejected requests: latest declined row per target, offering a
+            one-tap re-request (green confirm → loading → toast). */}
+        {loggedIn && declined.length > 0 && (
+          <section aria-labelledby="rejected-heading" className={sectionClass}>
+            <h2 id="rejected-heading" className={headingClass}>
+              Rejected ({declined.length})
+            </h2>
+            <ul className="divide-y divide-primary-light/40">
+              {declined.map((f) => (
+                <FriendRow
+                  key={f.id}
+                  name={f.full_name}
+                  subtitle="Declined your friend request"
+                  actions={
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        aria-label="Rejected"
+                        className="rounded-full bg-expense/10 px-3 py-1.5 text-xs font-semibold text-expense"
+                      >
+                        Rejected
+                      </span>
+                      <ActionButton
+                        label="Re-request"
+                        icon={UserPlus}
+                        disabled={actionBusy}
+                        onClick={() => setConfirming({ kind: 'reRequest', target: f })}
+                      />
+                    </div>
                   }
                 />
               ))}
@@ -422,34 +518,35 @@ export default function Friends() {
             open={modalOpen}
             onClose={() => setModalOpen(false)}
             currentUserId={user.id}
-            sentTo={sentTo}
-            onRequest={(target) => {
-              setSentTo((prev) => new Set(prev).add(target.id))
-              setRequests((current) => ({
-                ...current,
-                outgoing: [
-                  ...current.outgoing,
-                  {
-                    id: `pending-${target.id}`,
-                    user_id: target.id,
-                    full_name: target.full_name,
-                    avatar_url: null,
-                  },
-                ],
-              }))
-            }}
+            friendIds={friendIds}
+            pendingUserIds={pendingUserIds}
+            onRequest={() => {}}
+            onConfirmedSend={handleConfirmedSend}
+            busy={actionBusy}
           />
         )}
 
+        {/* Shared confirm dialog for all actions. `variant` colors it
+            green (positive) or red (destructive); `loading` keeps the
+            spinner up until the backend request AND refresh() finish. */}
         <ConfirmDialog
-          open={!!removing}
-          title={`Remove ${removingFriend?.full_name ?? 'friend'}?`}
-          message="They will be removed from your friends list and you will no longer see each other's posts. You can send them a new friend request later."
-          confirmLabel="Remove Friend"
-          onConfirm={handleRemove}
-          onClose={() => setRemoving(null)}
+          open={!!confirming}
+          variant={active?.variant ?? 'danger'}
+          title={active?.title ?? ''}
+          message={active?.message ?? ''}
+          confirmLabel={active?.confirmLabel ?? 'Confirm'}
+          onConfirm={() => confirming && runAction(ACTIONS[confirming.kind])}
+          onClose={() => {
+            if (!actionBusy) setConfirming(null)
+          }}
+          loading={actionBusy}
         />
       </div>
     </MainLayout>
   )
 }
+
+const sectionClass =
+  'overflow-hidden rounded-card border border-primary-light/60 bg-white shadow-[0_8px_24px_rgba(17,17,17,0.08)]'
+const headingClass =
+  'border-b border-primary-light/50 bg-primary-light/20 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-ink/60'
