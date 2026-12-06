@@ -3,7 +3,7 @@
  * expense (equal or custom split), recording repayments and deleting an
  * expense (with confirmation). Demo-backed by the in-memory groupStore.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, Check, Plus, Trash2, X } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
@@ -14,19 +14,20 @@ import Pagination from '../../components/common/Pagination'
 import Button from '../../components/common/Button'
 import { Avatar } from '../../components/common/Navbar'
 import { useFab } from '../../components/common/FabContext'
+import { useAuth } from '../../contexts/AuthContext'
 import {
-  getGroup,
-  subscribe,
+  getGroupDetail,
   addGroupExpense,
   deleteGroupExpense,
   addRepayment,
-  inviteMember,
-  cancelInvitation,
-  acceptInvitation,
+  addMembers,
+  removeMember,
   closeGroup,
   reactivateGroup,
-  MY_ID,
-} from '../../data/mock/groupStore'
+  getFriendOptions,
+  inviteMember,
+  cancelInvitation,
+} from '../../services/groupService'
 import { formatCurrency } from '../../utils/formatCurrency'
 
 const EXPENSES_PER_PAGE_DESKTOP = 4
@@ -48,10 +49,22 @@ function useIsMobileViewport() {
   return isMobile
 }
 
+/** Loads group detail from Supabase; `reload` refreshes after writes. */
 function useGroup(groupId) {
-  const [group, setGroup] = useState(() => getGroup(groupId))
-  useEffect(() => subscribe((groups) => setGroup(groups.find((g) => g.id === groupId) ?? null)), [groupId])
-  return group
+  const [state, setState] = useState({ group: null, loading: true, error: '' })
+  const reload = useCallback(async () => {
+    try {
+      const g = await getGroupDetail(groupId)
+      setState({ group: g, loading: false, error: '' })
+    } catch (err) {
+      setState({ group: null, loading: false, error: err.message ?? 'Could not load this group.' })
+    }
+  }, [groupId])
+  useEffect(() => {
+    setState((s) => ({ ...s, loading: true }))
+    reload()
+  }, [reload])
+  return { ...state, reload }
 }
 
 function timeLabel(iso) {
@@ -87,47 +100,51 @@ function suggestSettlements(members) {
 
 /* ---------------- Add expense modal ---------------- */
 
-function AddExpenseModal({ open, onClose, group }) {
+function AddExpenseModal({ open, onClose, group, myUserId, onSaved }) {
   const [description, setDescription] = useState('')
   const [amount, setAmount] = useState('')
-  const [payerId, setPayerId] = useState(MY_ID)
+  const myMember = group.members.find((m) => m.user_id === myUserId)
+  const [payerId, setPayerId] = useState(myMember?.id ?? '')
   const [splitMode, setSplitMode] = useState('equal')
-  // Custom amounts keyed by user_id (strings bound to inputs).
+  // Custom amounts keyed by member id (strings bound to inputs).
   const [custom, setCustom] = useState({})
-  // Only ACTIVE members can be part of a split — invited people have not
-  // joined the group yet.
-  const activeMembers = group.members.filter((m) => m.status !== 'invited')
-  const [participants, setParticipants] = useState(() => new Set(activeMembers.map((m) => m.user_id)))
+  // Pending invitees are included by default (the owner expects them to
+  // join); declined members are excluded from new expenses.
+  const activeMembers = group.members.filter((m) => m.role !== 'declined')
+  const [participants, setParticipants] = useState(
+    () => new Set(activeMembers.filter((m) => m.role !== 'declined').map((m) => m.id))
+  )
   const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
 
-  const splitMembers = activeMembers.filter((m) => participants.has(m.user_id))
+  const splitMembers = activeMembers.filter((m) => participants.has(m.id))
 
   function equalShares() {
     const perHead = Number(amount) / splitMembers.length
     return splitMembers.map((m) => ({
-      user_id: m.user_id,
+      member_id: m.id,
       amount: Math.round(perHead * 100) / 100,
     }))
   }
 
   function customShares() {
     return splitMembers.map((m) => ({
-      user_id: m.user_id,
-      amount: Number(custom[m.user_id] ?? 0),
+      member_id: m.id,
+      amount: Number(custom[m.id] ?? 0),
     }))
   }
 
   function reset() {
     setDescription('')
     setAmount('')
-    setPayerId(MY_ID)
+    setPayerId(myMember?.id ?? '')
     setSplitMode('equal')
     setCustom({})
-    setParticipants(new Set(activeMembers.map((m) => m.user_id)))
+    setParticipants(new Set(activeMembers.map((m) => m.id)))
     setError('')
   }
 
-  function submit(e) {
+  async function submit(e) {
     e.preventDefault()
     setError('')
 
@@ -168,15 +185,23 @@ function AddExpenseModal({ open, onClose, group }) {
       }
     }
 
-    addGroupExpense(group.id, {
-      payerId,
-      description: description.trim(),
-      amount: amountNumber,
-      splitMode,
-      splits,
-    })
-    reset()
-    onClose()
+    setSaving(true)
+    try {
+      await addGroupExpense(group.id, {
+        payerMemberId: payerId,
+        description: description.trim(),
+        amount: amountNumber,
+        splitMode,
+        splits,
+      })
+      reset()
+      onClose()
+      onSaved?.()
+    } catch (err) {
+      setError(err.message ?? 'Could not save the expense.')
+    } finally {
+      setSaving(false)
+    }
   }
 
   const inputClass =
@@ -235,8 +260,8 @@ function AddExpenseModal({ open, onClose, group }) {
               className={inputClass}
             >
               {activeMembers.map((m) => (
-                <option key={m.user_id} value={m.user_id}>
-                  {m.user_id === MY_ID ? 'You' : m.full_name}
+                <option key={m.id} value={m.id}>
+                  {m.user_id === myUserId ? 'You' : m.display_name}
                 </option>
               ))}
             </select>
@@ -275,7 +300,7 @@ function AddExpenseModal({ open, onClose, group }) {
         <div className="rounded-2xl border border-primary-light bg-primary-light/10 p-3">
           <ul className="space-y-2">
             {activeMembers.map((m) => {
-              const checked = participants.has(m.user_id)
+              const checked = participants.has(m.id)
               const share =
                 splitMode === 'equal'
                   ? checked && splitMembers.length > 0
@@ -290,17 +315,17 @@ function AddExpenseModal({ open, onClose, group }) {
                     onChange={(e) => {
                       setParticipants((prev) => {
                         const next = new Set(prev)
-                        if (e.target.checked) next.add(m.user_id)
-                        else next.delete(m.user_id)
+                        if (e.target.checked) next.add(m.id)
+                        else next.delete(m.id)
                         return next
                       })
                     }}
-                    aria-label={`Include ${m.full_name} in split`}
+                    aria-label={`Include ${m.display_name} in split`}
                     className="h-4 w-4 shrink-0 accent-primary"
                   />
-                  <Avatar name={m.full_name} colorIndex={m.full_name.length % 4} />
+                  <Avatar name={m.display_name} colorIndex={m.display_name.length % 4} />
                   <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
-                    {m.user_id === MY_ID ? 'You' : m.full_name}
+                    {m.user_id === myUserId ? 'You' : m.display_name}
                   </span>
                   {splitMode === 'equal' ? (
                     <span className="text-sm font-semibold text-ink/70">
@@ -311,12 +336,12 @@ function AddExpenseModal({ open, onClose, group }) {
                       type="number"
                       min="0"
                       step="0.01"
-                      value={custom[m.user_id] ?? ''}
+                      value={custom[m.id] ?? ''}
                       onChange={(e) =>
-                        setCustom((prev) => ({ ...prev, [m.user_id]: e.target.value }))
+                        setCustom((prev) => ({ ...prev, [m.id]: e.target.value }))
                       }
                       disabled={!checked}
-                      aria-label={`Amount for ${m.full_name}`}
+                      aria-label={`Amount for ${m.display_name}`}
                       placeholder="0.00"
                       className="w-24 rounded-lg border border-primary-light bg-white px-2 py-1.5 text-sm text-ink outline-none focus:border-primary disabled:opacity-40"
                     />
@@ -336,8 +361,8 @@ function AddExpenseModal({ open, onClose, group }) {
           <Button type="button" variant="secondary" className="flex-1" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" className="flex-1">
-            Add Expense
+          <Button type="submit" className="flex-1" disabled={saving}>
+            {saving ? 'Adding…' : 'Add Expense'}
           </Button>
         </div>
       </form>
@@ -347,13 +372,17 @@ function AddExpenseModal({ open, onClose, group }) {
 
 /* ---------------- Repayment modal ---------------- */
 
-function RepaymentModal({ open, onClose, group }) {
+function RepaymentModal({ open, onClose, group, myUserId, onSaved }) {
   const [toId, setToId] = useState('')
   const [amount, setAmount] = useState('')
   const [error, setError] = useState('')
-  const activeMembers = group.members.filter((m) => m.status !== 'invited')
+  const [saving, setSaving] = useState(false)
+  const activeMembers = group.members.filter(
+    (m) => m.role === 'member' || m.role === 'owner'
+  )
+  const myMember = group.members.find((m) => m.user_id === myUserId)
 
-  function submit(e) {
+  async function submit(e) {
     e.preventDefault()
     setError('')
     const amountNumber = Number(amount)
@@ -366,11 +395,23 @@ function RepaymentModal({ open, onClose, group }) {
       return
     }
     // Repayments are always recorded from the current user.
-    addRepayment(group.id, { fromId: MY_ID, toId, amount: amountNumber })
-    setToId('')
-    setAmount('')
-    setError('')
-    onClose()
+    setSaving(true)
+    try {
+      await addRepayment(group.id, {
+        fromMemberId: myMember?.id,
+        toMemberId: toId,
+        amount: amountNumber,
+      })
+      setToId('')
+      setAmount('')
+      setError('')
+      onClose()
+      onSaved?.()
+    } catch (err) {
+      setError(err.message ?? 'Could not record the repayment.')
+    } finally {
+      setSaving(false)
+    }
   }
 
   const inputClass =
@@ -400,10 +441,10 @@ function RepaymentModal({ open, onClose, group }) {
           >
             <option value="">Choose member</option>
             {activeMembers
-              .filter((m) => m.user_id !== MY_ID)
+              .filter((m) => m.user_id !== myUserId)
               .map((m) => (
-                <option key={m.user_id} value={m.user_id}>
-                  {m.full_name}
+                <option key={m.id} value={m.id}>
+                  {m.display_name}
                 </option>
               ))}
           </select>
@@ -427,8 +468,8 @@ function RepaymentModal({ open, onClose, group }) {
           <Button type="button" variant="secondary" className="flex-1" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" className="flex-1">
-            Record Repayment
+          <Button type="submit" className="flex-1" disabled={saving}>
+            {saving ? 'Recording…' : 'Record Repayment'}
           </Button>
         </div>
       </form>
@@ -436,55 +477,161 @@ function RepaymentModal({ open, onClose, group }) {
   )
 }
 
-/* ---------------- Invite members modal ---------------- */
+/* ---------------- Add members modal ---------------- */
 
 /**
- * Owner invites friends to the group. Tapping invites (pending until the
- * invitee accepts); untapping cancels the pending invitation.
- *
- * NOTE for the group-module owner (WJ): the real implementation should
- * send an INVITATION (notification + group_members row with status
- * 'invited', or a dedicated group_invitations table — see
- * planning/ARCHITECTURE_SUGGESTIONS.md item A6), never silently add a
- * member. Acceptance happens on the invitee's side from the notification.
+ * Owner adds members directly (MVP - no invitation flow). Registered
+ * friends come from the friends tables; external members are typed by
+ * display name and participate in splits like anyone else.
  */
-function InviteModal({ open, onClose, group }) {
-  const [pickedIds, setPickedIds] = useState(() => new Set())
+function AddMembersModal({ open, onClose, group, friends, onSaved }) {
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [externalInput, setExternalInput] = useState('')
 
-  function invite(id) {
-    setPickedIds((prev) => new Set(prev).add(id))
-    inviteMember(group.id, id)
+  // Invitation state per friend (owned by the service, reloaded via onSaved)
+  const [inviting, setInviting] = useState(null)
+
+  // Declined members CAN be re-invited (new invitation row); only active
+  // members disappear from the picker.
+  const activeUserIds = new Set(
+    group.members.filter((m) => m.role !== 'declined').map((m) => m.user_id)
+  )
+  const candidates = friends.filter((f) => !activeUserIds.has(f.user_id))
+
+  async function invite(f) {
+    setError('')
+    setInviting(f.user_id)
+    try {
+      await inviteMember(group.id, f.user_id)
+      onSaved?.()
+    } catch (err) {
+      setError(err.message ?? 'Could not send the invitation.')
+    } finally {
+      setInviting(null)
+    }
   }
 
-  function cancel(id) {
-    setPickedIds((prev) => {
-      const next = new Set(prev)
-      next.delete(id)
-      return next
-    })
-    cancelInvitation(group.id, id)
+  async function cancelInvite(invitation) {
+    setError('')
+    try {
+      await cancelInvitation(invitation.id)
+      onSaved?.()
+    } catch (err) {
+      setError(err.message ?? 'Could not cancel the invitation.')
+    }
+  }
+
+  async function addExternal(e) {
+    e.preventDefault()
+    setError('')
+    const externalNames = externalInput
+      .split(',')
+      .map((n) => n.trim())
+      .filter(Boolean)
+    if (externalNames.length === 0) {
+      setError('Type at least one name.')
+      return
+    }
+    setSaving(true)
+    try {
+      await addMembers(group.id, { externalNames })
+      setExternalInput('')
+      onClose()
+      onSaved?.()
+    } catch (err) {
+      setError(err.message ?? 'Could not add members.')
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
     <Modal open={open} onClose={onClose} title="Invite Members" maxWidth="max-w-md">
-      <MemberPicker
-        variant="invite"
-        selectedIds={pickedIds}
-        onInvite={invite}
-        onToggle={cancel}
-        declinedIds={(group.invites ?? [])
-          .filter((i) => i.status === 'declined')
-          .map((i) => i.user_id)}
-        // Hide people already invited/active — except those picked in this
-        // session, who must stay visible so they can be cancelled.
-        excludeIds={group.members
-          .filter((m) => !pickedIds.has(m.user_id))
-          .map((m) => m.user_id)}
-        label="Invite members"
-        searchLabel="Search friends to invite"
-        emptyText="All your friends are already invited or members."
-        hint="Invite sends a pending invitation — Cancel withdraws it (demo only)."
-      />
+      <div className="space-y-4">
+        {error && (
+          <div
+            role="alert"
+            className="rounded-xl border border-expense/30 bg-expense/10 px-3 py-2 text-sm text-expense"
+          >
+            {error}
+          </div>
+        )}
+        <div>
+          <p className="mb-1 text-sm font-medium text-ink/80">
+            Invite friends <span className="text-ink/50">(they accept from their Groups page)</span>
+          </p>
+          {candidates.length === 0 ? (
+            <p className="rounded-xl bg-primary-light/10 px-3 py-2 text-xs text-ink/50">
+              All your friends are already members or invited.
+            </p>
+          ) : (
+            <ul className="max-h-40 space-y-1 overflow-y-auto rounded-xl border border-primary-light bg-primary-light/10 p-2">
+              {candidates.map((f) => {
+                const pending = (group.invitations ?? []).find(
+                  (i) => i.to_user === f.user_id && i.status === 'sent'
+                )
+                return (
+                  <li
+                    key={f.user_id}
+                    className="flex items-center gap-2 rounded-xl bg-white px-3 py-2 text-sm"
+                  >
+                    <Avatar name={f.full_name} colorIndex={f.full_name.length % 4} />
+                    <span className="min-w-0 flex-1 truncate">{f.full_name}</span>
+                    {pending ? (
+                      <button
+                        type="button"
+                        aria-label={`Cancel invitation for ${f.full_name}`}
+                        onClick={() => cancelInvite(pending)}
+                        className="shrink-0 rounded-full border border-expense/40 px-3 py-1 text-xs font-semibold text-expense transition hover:bg-expense/10"
+                      >
+                        Cancel
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={inviting === f.user_id}
+                        onClick={() => invite(f)}
+                        className="shrink-0 rounded-full bg-primary px-3 py-1 text-xs font-semibold text-white transition hover:bg-primary/90 disabled:opacity-50"
+                      >
+                        {inviting === f.user_id ? 'Sending…' : 'Invite'}
+                      </button>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </div>
+
+        {/* External members skip invitations — added directly by name */}
+        <form onSubmit={addExternal} className="space-y-2">
+          <div>
+            <label htmlFor="add-external" className="mb-1 block text-sm font-medium text-ink/80">
+              Not using the app? <span className="text-ink/50">(added directly)</span>
+            </label>
+            <input
+              id="add-external"
+              type="text"
+              value={externalInput}
+              onChange={(e) => setExternalInput(e.target.value)}
+              placeholder="Names separated by commas, e.g. Ah Chong, Mei Ling"
+              className="w-full rounded-xl border border-primary-light bg-white px-4 py-2.5 text-sm text-ink placeholder-ink/40 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20"
+            />
+            <p className="mt-1 text-xs text-ink/50">
+              They join by name and share splits like everyone else.
+            </p>
+          </div>
+          <div className="flex gap-2 pt-1">
+            <Button type="button" variant="secondary" className="flex-1" onClick={onClose}>
+              Done
+            </Button>
+            <Button type="submit" className="flex-1" disabled={saving}>
+              {saving ? 'Adding…' : 'Add Guests'}
+            </Button>
+          </div>
+        </form>
+      </div>
     </Modal>
   )
 }
@@ -493,7 +640,10 @@ function InviteModal({ open, onClose, group }) {
 
 export default function GroupDetails() {
   const { id } = useParams()
-  const group = useGroup(id)
+  const { user } = useAuth()
+  const myUserId = user?.id
+  const { group, loading, error, reload } = useGroup(id)
+  const [friends, setFriends] = useState([])
   const [expenseModalOpen, setExpenseModalOpen] = useState(false)
   const [repayModalOpen, setRepayModalOpen] = useState(false)
   const [memberModalOpen, setMemberModalOpen] = useState(false)
@@ -503,10 +653,14 @@ export default function GroupDetails() {
   const [repaymentPage, setRepaymentPage] = useState(1)
   const fab = useFab()
 
+  useEffect(() => {
+    getFriendOptions()
+      .then(setFriends)
+      .catch(() => setFriends([]))
+  }, [])
+
   const isClosed = group?.status === 'closed'
-  const isOwner = group?.owner_id === MY_ID || group?.members.some(
-    (m) => m.user_id === MY_ID && m.is_owner
-  )
+  const isOwner = group?.owner_id === myUserId
 
   // Sorted lists drive the paginated tables.
   const sortedExpenses = useMemo(
@@ -547,30 +701,48 @@ export default function GroupDetails() {
     if (!group || group.status === 'closed') return undefined
     fab?.setAction({
       label: 'Add Expense',
-      content: <AddExpenseModal onClose={() => setExpenseModalOpen(false)} group={group} />,
+      content: (
+        <AddExpenseModal
+          onClose={() => setExpenseModalOpen(false)}
+          group={group}
+          myUserId={myUserId}
+          onSaved={reload}
+        />
+      ),
     })
     return () => fab?.setAction(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [group?.id, group?.status])
+  }, [group?.id, group?.status, group?.members.length, myUserId, reload])
 
   const settlements = useMemo(
     () => (group ? suggestSettlements(group.members) : []),
     [group]
   )
 
-  if (!group) {
+  if (loading) {
     return (
       <MainLayout title="Group Details">
         <div className="mx-auto max-w-2xl">
-          <p className="rounded-card border border-primary-light/60 bg-white p-10 text-center text-sm text-ink/60">
-            Group not found.
+          <p className="rounded-card border border-primary-light/60 bg-white p-10 text-center text-sm text-ink/50">
+            Loading group…
+          </p>
+        </div>
+      </MainLayout>
+    )
+  }
+  if (error || !group) {
+    return (
+      <MainLayout title="Group Details">
+        <div className="mx-auto max-w-2xl">
+          <p className="rounded-card border border-expense/30 bg-expense/10 p-10 text-center text-sm text-expense">
+            {error || 'Group not found.'}
           </p>
         </div>
       </MainLayout>
     )
   }
 
-  const me = group.members.find((m) => m.user_id === MY_ID)
+  const me = group.members.find((m) => m.user_id === myUserId)
   const myBalance = me ? Number(me.net_balance) : 0
   const deletingExpense = group.expenses.find((e) => e.id === deleting)
 
@@ -614,72 +786,74 @@ export default function GroupDetails() {
         <section aria-labelledby="members-heading" className={sectionClass}>
           <div className="flex items-center justify-between border-b border-primary-light/50 bg-primary-light/20 px-4 py-2">
             <h2 id="members-heading" className="text-xs font-semibold uppercase tracking-wide text-ink/60">
-              Members ({group.members.filter((m) => m.status !== 'invited').length})
+              Members ({group.members.length})
             </h2>
             {!isClosed && (
               <Button size="sm" variant="secondary" onClick={() => setMemberModalOpen(true)}>
                 <Plus size={14} />
-                Invite
+                Add
               </Button>
             )}
           </div>
           <ul className="divide-y divide-primary-light/40">
             {group.members.map((m) => {
-              const invited = m.status === 'invited'
+              const isExternal = m.is_external
               return (
-                <li key={m.user_id} className="flex items-center gap-3 px-4 py-3">
-                  <Avatar name={m.full_name} colorIndex={m.full_name.length % 4} />
+                <li key={m.id} className="flex items-center gap-3 px-4 py-3">
+                  <Avatar name={m.display_name} colorIndex={m.display_name.length % 4} />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium text-ink">
-                      {m.user_id === MY_ID ? 'You' : m.full_name}
-                      {m.is_owner && (
+                      {m.user_id === myUserId ? 'You' : m.display_name}
+                      {m.role === 'owner' && (
                         <span className="ml-2 rounded-full bg-periwinkle/60 px-2 py-0.5 text-[10px] font-semibold text-ink/70">
                           Owner
                         </span>
                       )}
-                      {invited && (
+                      {m.role === 'pending' && (
                         <span className="ml-2 rounded-full bg-accent/15 px-2 py-0.5 text-[10px] font-semibold text-accent">
-                          Invited
+                          Pending
+                        </span>
+                      )}
+                      {m.role === 'declined' && (
+                        <span className="ml-2 rounded-full bg-ink/10 px-2 py-0.5 text-[10px] font-semibold text-ink/60">
+                          Declined
+                        </span>
+                      )}
+                      {isExternal && (
+                        <span className="ml-2 rounded-full bg-ink/10 px-2 py-0.5 text-[10px] font-semibold text-ink/60">
+                          Guest
                         </span>
                       )}
                     </p>
                   </div>
-                  {invited ? (
-                    m.user_id === MY_ID ? (
-                      // Self-only acceptance: I can accept MY invitation
-                      // here; nobody can accept on someone else's behalf.
-                      <button
-                        type="button"
-                        onClick={() => acceptInvitation(group.id, MY_ID)}
-                        className="flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-income px-3 text-xs font-semibold text-white transition hover:bg-income/90"
-                      >
-                        <Check size={14} />
-                        Accept
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        aria-label={`Cancel invitation for ${m.full_name}`}
-                        onClick={() => cancelInvitation(group.id, m.user_id)}
-                        className="flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-expense/40 bg-white px-3 text-xs font-semibold text-expense transition hover:bg-expense/10"
-                      >
-                        <X size={14} />
-                        <span className="hidden sm:inline">Cancel invitation</span>
-                      </button>
-                    )
-                  ) : (
-                    <p
-                      className={`shrink-0 text-sm font-semibold ${
-                        Number(m.net_balance) > 0.004
-                          ? 'text-income'
-                          : Number(m.net_balance) < -0.004
-                            ? 'text-expense'
-                            : 'text-ink/50'
-                      }`}
+                  <p
+                    className={`shrink-0 text-sm font-semibold ${
+                      Number(m.net_balance) > 0.004
+                        ? 'text-income'
+                        : Number(m.net_balance) < -0.004
+                          ? 'text-expense'
+                          : 'text-ink/50'
+                    }`}
+                  >
+                    {Number(m.net_balance) < 0 && '−'}
+                    {formatCurrency(Math.abs(Number(m.net_balance)))}
+                  </p>
+                  {isOwner && !isClosed && m.role !== 'owner' && (
+                    <button
+                      type="button"
+                      aria-label={`Remove ${m.display_name}`}
+                      onClick={async () => {
+                        try {
+                          await removeMember(group.id, m.id)
+                          reload()
+                        } catch {
+                          /* member stays visible on failure */
+                        }
+                      }}
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-ink/40 transition hover:bg-expense/10 hover:text-expense"
                     >
-                      {Number(m.net_balance) < 0 && '−'}
-                      {formatCurrency(Math.abs(Number(m.net_balance)))}
-                    </p>
+                      <X size={15} />
+                    </button>
                   )}
                 </li>
               )
@@ -712,17 +886,17 @@ export default function GroupDetails() {
                     <tr key={index}>
                       <td className="px-3 py-3 text-center sm:px-4 sm:text-left">
                         <span className="flex flex-col items-center gap-1 sm:flex-row sm:items-center sm:gap-2">
-                          <Avatar name={s.from.full_name} colorIndex={s.from.full_name.length % 4} />
+                          <Avatar name={s.from.display_name} colorIndex={s.from.display_name.length % 4} />
                           <span className="max-w-24 truncate font-medium text-ink sm:max-w-none sm:flex-1">
-                            {s.from.user_id === MY_ID ? 'You' : s.from.full_name}
+                            {s.from.user_id === myUserId ? 'You' : s.from.display_name}
                           </span>
                         </span>
                       </td>
                       <td className="px-3 py-3 text-center sm:px-4 sm:text-left">
                         <span className="flex flex-col items-center gap-1 sm:flex-row sm:items-center sm:gap-2">
-                          <Avatar name={s.to.full_name} colorIndex={s.to.full_name.length % 4} />
+                          <Avatar name={s.to.display_name} colorIndex={s.to.display_name.length % 4} />
                           <span className="max-w-24 truncate font-medium text-ink sm:max-w-none sm:flex-1">
-                            {s.to.user_id === MY_ID ? 'You' : s.to.full_name}
+                            {s.to.user_id === myUserId ? 'You' : s.to.display_name}
                           </span>
                         </span>
                       </td>
@@ -775,7 +949,10 @@ export default function GroupDetails() {
               {sortedExpenses
                 .slice((expensePageShown - 1) * expensesPerPage, expensePageShown * expensesPerPage)
                 .map((expense) => {
-                  const myShare = expense.splits.find((s) => s.user_id === MY_ID)
+                  const myMemberRow = group.members.find((m) => m.user_id === myUserId)
+                  const myShare = myMemberRow
+                    ? expense.splits.find((s) => s.member_id === myMemberRow.id)
+                    : null
                   return (
                     <li key={expense.id} className="px-4 py-3">
                       <div className="flex items-start gap-3">
@@ -784,7 +961,7 @@ export default function GroupDetails() {
                             {expense.description}
                           </p>
                           <p className="text-xs text-ink/50">
-                            {expense.payer_id === MY_ID ? 'You' : expense.payer_name} paid ·{' '}
+                            {expense.payer?.user_id === myUserId ? 'You' : expense.payer_name} paid ·{' '}
                             {timeLabel(expense.date)} · {expense.split_mode} split
                           </p>
                         </div>
@@ -812,7 +989,7 @@ export default function GroupDetails() {
                       <p className="mt-1.5 text-xs leading-relaxed text-ink/40">
                         Split:{' '}
                         {expense.splits
-                          .map((s) => `${s.user_id === MY_ID ? 'you' : s.full_name} ${formatCurrency(Number(s.amount))}`)
+                          .map((s) => `${s.user_id === myUserId ? 'you' : s.full_name} ${formatCurrency(Number(s.amount))}`)
                           .join(', ')}
                       </p>
                     </li>
@@ -849,8 +1026,8 @@ export default function GroupDetails() {
                     >
                       <Check size={16} className="shrink-0 text-income" />
                       <span className="min-w-0 flex-1 text-ink">
-                        {r.from_id === MY_ID ? 'You' : r.from_name} paid{' '}
-                        {r.to_id === MY_ID ? 'you' : r.to_name}
+                        {r.from_id === me?.id ? 'You' : r.from_name} paid{' '}
+                        {r.to_id === me?.id ? 'you' : r.to_name}
                       </span>
                       {/* Desktop: date + time; mobile: date only */}
                       <span
@@ -893,9 +1070,23 @@ export default function GroupDetails() {
           open={expenseModalOpen}
           onClose={() => setExpenseModalOpen(false)}
           group={group}
+          myUserId={myUserId}
+          onSaved={reload}
         />
-        <RepaymentModal open={repayModalOpen} onClose={() => setRepayModalOpen(false)} group={group} />
-        <InviteModal open={memberModalOpen} onClose={() => setMemberModalOpen(false)} group={group} />
+        <RepaymentModal
+          open={repayModalOpen}
+          onClose={() => setRepayModalOpen(false)}
+          group={group}
+          myUserId={myUserId}
+          onSaved={reload}
+        />
+        <AddMembersModal
+          open={memberModalOpen}
+          onClose={() => setMemberModalOpen(false)}
+          group={group}
+          friends={friends}
+          onSaved={reload}
+        />
 
         {/* Group lifecycle: owner only. Close (settled groups only) /
             Reactivate. Members see nothing here. */}
@@ -907,7 +1098,14 @@ export default function GroupDetails() {
                   This group is closed. Its history stays available to every
                   member.
                 </p>
-                <Button variant="secondary" className="mt-3 w-full" onClick={() => reactivateGroup(group.id)}>
+                <Button
+                  variant="secondary"
+                  className="mt-3 w-full"
+                  onClick={async () => {
+                    await reactivateGroup(group.id)
+                    reload()
+                  }}
+                >
                   Reactivate Group
                 </Button>
               </div>
@@ -948,9 +1146,13 @@ export default function GroupDetails() {
           title={`Close "${group.name}"?`}
           message="The group becomes read-only: no new expenses, repayments or invites. Everyone's history stays visible, and you can reactivate the group at any time."
           confirmLabel="Close Group"
-          onConfirm={() => {
-            closeGroup(group.id)
-            setConfirmingClose(false)
+          onConfirm={async () => {
+            try {
+              await closeGroup(group.id)
+            } finally {
+              setConfirmingClose(false)
+              reload()
+            }
           }}
           onClose={() => setConfirmingClose(false)}
         />
@@ -962,9 +1164,13 @@ export default function GroupDetails() {
             Number(deletingExpense?.amount ?? 0)
           )}) will be removed and everyone's balance in this group will be recalculated. This cannot be undone.`}
           confirmLabel="Delete Expense"
-          onConfirm={() => {
-            deleteGroupExpense(group.id, deleting)
-            setDeleting(null)
+          onConfirm={async () => {
+            try {
+              await deleteGroupExpense(deleting)
+            } finally {
+              setDeleting(null)
+              reload()
+            }
           }}
           onClose={() => setDeleting(null)}
         />

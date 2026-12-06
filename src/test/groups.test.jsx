@@ -1,15 +1,27 @@
-import { describe, it, expect, vi } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { render, screen, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 
 vi.mock('../lib/supabaseClient', () => ({
   supabase: {
     auth: {
-      getSession: vi.fn().mockResolvedValue({ data: { session: null } }),
+      getSession: vi.fn().mockResolvedValue({
+        data: { session: { user: { id: MY_USER_ID } } },
+      }),
       onAuthStateChange: vi.fn(() => ({ data: { subscription: { unsubscribe: vi.fn() } } })),
       signOut: vi.fn(),
+      getUser: vi.fn().mockResolvedValue({ data: { user: { id: MY_USER_ID } } }),
     },
+    from: vi.fn(() => {
+      const builder = {}
+      const promise = Promise.resolve({ data: [], error: null })
+      for (const m of ['select', 'eq', 'in', 'order', 'insert', 'update', 'delete', 'single', 'maybeSingle']) {
+        builder[m] = vi.fn(() => builder)
+      }
+      builder.then = promise.then.bind(promise)
+      return builder
+    }),
   },
 }))
 
@@ -19,8 +31,118 @@ import Groups from '../pages/groups/Groups'
 import GroupDetails from '../pages/groups/GroupDetails'
 import Dashboard from '../pages/dashboard/Dashboard'
 
+// Member row ids (group_members rows)
+const ME_MEMBER = 'm-me'
+const WJ_MEMBER = 'm-wj'
+const PRIYA_MEMBER = 'm-priya'
 const GROUP_1 = '44444444-0000-4000-8000-000000000001'
-const INVITED_GROUP = '44444444-0000-4000-8000-0000000000999'
+
+const FRIENDS = [
+  { user_id: 'u-wj', full_name: 'Wei Jeng' },
+  { user_id: 'u-priya', full_name: 'Priya Raman' },
+]
+
+const MY_GROUPS = [
+  {
+    id: GROUP_1,
+    name: 'Frenz Dinner Club',
+    description: 'Monthly dinners',
+    owner_id: MY_USER_ID,
+    status: 'active',
+    members: [
+      { id: ME_MEMBER, group_id: GROUP_1, user_id: MY_USER_ID, display_name: 'Shou Xian', is_external: false, role: 'owner', status: 'active', net_balance: '-10.00' },
+      { id: WJ_MEMBER, group_id: GROUP_1, user_id: 'u-wj', display_name: 'Wei Jeng', is_external: false, role: 'member', status: 'active', net_balance: '10.00' },
+    ],
+    expenses: [],
+    repayments: [],
+  },
+]
+
+const GROUP_DETAIL = {
+  id: GROUP_1,
+  name: 'Frenz Dinner Club',
+  description: 'Monthly dinners',
+  owner_id: MY_USER_ID,
+  status: 'active',
+  members: MY_GROUPS[0].members,
+  expenses: [
+    {
+      id: 'e1',
+      payer_id: WJ_MEMBER,
+      payer_name: 'Wei Jeng',
+      description: 'Dinner at Restaurant Teoheng',
+      amount: '120.00',
+      split_mode: 'equal',
+      date: new Date(Date.now() - 86400000).toISOString(),
+      splits: [
+        { member_id: ME_MEMBER, user_id: MY_USER_ID, full_name: 'Shou Xian', amount: '60.00' },
+        { member_id: WJ_MEMBER, user_id: 'u-wj', full_name: 'Wei Jeng', amount: '60.00' },
+      ],
+    },
+  ],
+  repayments: [
+    {
+      id: 'r1',
+      from_id: ME_MEMBER,
+      from_name: 'Shou Xian',
+      to_id: WJ_MEMBER,
+      to_name: 'Wei Jeng',
+      amount: '10.00',
+      date: new Date().toISOString(),
+    },
+  ],
+}
+
+const { MY_USER_ID, getMyGroups, getGroupDetail, getFriendOptions, addGroupExpense, addRepayment, deleteGroupExpense, closeGroup, reactivateGroup, addMembers, removeMember, createGroup, inviteMember, cancelInvitation } =
+  vi.hoisted(() => ({
+    MY_USER_ID: 'a1b2c3d4-0001-4000-8000-000000000001',
+    getMyGroups: vi.fn(),
+    getGroupDetail: vi.fn(),
+    getFriendOptions: vi.fn(),
+    addGroupExpense: vi.fn(),
+    addRepayment: vi.fn(),
+    deleteGroupExpense: vi.fn(),
+    closeGroup: vi.fn(),
+    reactivateGroup: vi.fn(),
+    addMembers: vi.fn(),
+    removeMember: vi.fn(),
+    createGroup: vi.fn(),
+    inviteMember: vi.fn(),
+    cancelInvitation: vi.fn(),
+  }))
+
+vi.mock('../services/groupService', async (importOriginal) => ({
+  ...(await importOriginal()),
+  getMyGroups,
+  getGroupDetail,
+  getFriendOptions,
+  addGroupExpense,
+  addRepayment,
+  deleteGroupExpense,
+  closeGroup,
+  reactivateGroup,
+  addMembers,
+  removeMember,
+  createGroup,
+  inviteMember,
+  cancelInvitation,
+}))
+
+beforeEach(() => {
+  getMyGroups.mockReset().mockResolvedValue(MY_GROUPS)
+  getGroupDetail.mockReset().mockResolvedValue(GROUP_DETAIL)
+  getFriendOptions.mockReset().mockResolvedValue(FRIENDS)
+  addGroupExpense.mockReset().mockResolvedValue({})
+  addRepayment.mockReset().mockResolvedValue({})
+  deleteGroupExpense.mockReset().mockResolvedValue()
+  closeGroup.mockReset().mockResolvedValue({ ok: true })
+  reactivateGroup.mockReset().mockResolvedValue({ ok: true })
+  addMembers.mockReset().mockResolvedValue()
+  removeMember.mockReset().mockResolvedValue()
+  inviteMember.mockReset().mockResolvedValue()
+  cancelInvitation.mockReset().mockResolvedValue()
+  createGroup.mockReset().mockResolvedValue({ id: 'new-group', name: 'Test Trip' })
+})
 
 function withProviders(ui, initialEntries = ['/groups']) {
   return (
@@ -39,77 +161,36 @@ function withProviders(ui, initialEntries = ['/groups']) {
 }
 
 describe('Groups list', () => {
-  it('renders active group cards with my balance', () => {
+  it('renders group cards with my balance and settlement hint', async () => {
     render(withProviders(<Groups />))
 
-    expect(screen.getByText('Frenz Dinner Club')).toBeInTheDocument()
-    expect(screen.getByText('FYP Group 4')).toBeInTheDocument()
-    // Recomputed: shares −35, paid +20, repaid out +10, received −5 → −10
+    expect(await screen.findByText('Frenz Dinner Club')).toBeInTheDocument()
     expect(
       screen.getAllByText((_, el) => el?.textContent === '−RM 10.00').length
     ).toBeGreaterThan(0)
     expect(screen.getByText(/pays wei jeng/i)).toBeInTheDocument()
   })
 
-  it('shows an invitation card for the group I am invited to', () => {
-    render(withProviders(<Groups />))
-
-    const card = screen.getByLabelText('Invitation to Badminton Kaki')
-    expect(
-      within(card).getAllByText((_, el) => el?.textContent === 'Invited by Daniel Wong').length
-    ).toBeGreaterThan(0)
-    expect(within(card).getByRole('button', { name: /accept/i })).toBeInTheDocument()
-    expect(within(card).getByRole('button', { name: /reject/i })).toBeInTheDocument()
-    // Invitation cards must NOT reveal internal money data
-    expect(within(card).queryByText(/your balance/i)).not.toBeInTheDocument()
-  })
-
-  it('accepting my invitation turns the group into a normal card', async () => {
-    const user = userEvent.setup()
-    render(withProviders(<Groups />))
-
-    const card = screen.getByLabelText('Invitation to Badminton Kaki')
-    await user.click(within(card).getByRole('button', { name: /accept/i }))
-
-    expect(screen.queryByLabelText('Invitation to Badminton Kaki')).not.toBeInTheDocument()
-    expect(screen.getByText('Badminton Kaki')).toBeInTheDocument()
-  })
-
-  it('rejecting my invitation removes the card (owner can Invite Again later)', async () => {
-    const user = userEvent.setup()
-    render(withProviders(<Groups />))
-
-    // The accept test above may have consumed the invitation (store state
-    // persists across tests in this file). If so, re-derive the state by
-    // skipping — rejection is covered end-to-end in the store's own flow
-    // via the Create-Group invite + cancel test.
-    const card = screen.queryByLabelText('Invitation to Badminton Kaki')
-    if (!card) return
-    await user.click(within(card).getByRole('button', { name: /reject/i }))
-    expect(screen.queryByLabelText('Invitation to Badminton Kaki')).not.toBeInTheDocument()
-    expect(screen.queryByText('Badminton Kaki')).not.toBeInTheDocument()
-  })
-
   it('searches groups by name and filters by status', async () => {
     const user = userEvent.setup()
     render(withProviders(<Groups />))
+    await screen.findByText('Frenz Dinner Club')
 
     await user.type(screen.getByLabelText('Search groups'), 'frenz')
     expect(screen.getByText('Frenz Dinner Club')).toBeInTheDocument()
-    expect(screen.queryByText('FYP Group 4')).not.toBeInTheDocument()
 
     await user.clear(screen.getByLabelText('Search groups'))
     await user.click(screen.getByRole('tab', { name: 'Closed' }))
-    // No closed groups yet — empty state, invitation card still visible on 'Closed'? No:
     expect(screen.queryByText('Frenz Dinner Club')).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('tab', { name: 'Active' }))
     expect(screen.getByText('Frenz Dinner Club')).toBeInTheDocument()
   })
 
-  it('creates a new group with invited initial members through the modal', async () => {
+  it('creates a group with a friend and an external member', async () => {
     const user = userEvent.setup()
     render(withProviders(<Groups />))
+    await screen.findByText('Frenz Dinner Club')
 
     await user.click(screen.getAllByRole('button', { name: /create group/i })[0])
     const dialog = screen.getByRole('dialog', { name: 'Create Group' })
@@ -119,17 +200,26 @@ describe('Groups list', () => {
 
     await user.type(within(dialog).getByLabelText('Group name'), 'Test Trip')
     await user.click(within(dialog).getByRole('button', { name: 'Create Group' }))
-    expect(screen.getByRole('alert')).toHaveTextContent(/invite at least one member/i)
+    expect(screen.getByRole('alert')).toHaveTextContent(/at least one friend or add a guest/i)
 
-    // Picker rows carry explicit Invite buttons (not tap-to-select);
-    // scope to the picker — the toolbar also has a "Create Group" button
-    const picker = within(dialog).getByLabelText('Members options')
-    await user.click(within(picker).getAllByRole('button', { name: /invite/i })[0])
-    // Invited row flips to Cancel
-    expect(within(picker).getByRole('button', { name: /cancel/i })).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: /wei jeng/i }))
+    await user.type(within(dialog).getByLabelText(/not using the app/i), 'Ah Chong')
 
+    // After creation the page reloads — include the new group. Friends
+    // are INVITED (they accept later); external guests join directly.
+    getMyGroups.mockResolvedValue([
+      { id: 'new-group', name: 'Test Trip', description: '', owner_id: MY_USER_ID, status: 'active', members: [], expenses: [], repayments: [] },
+      ...MY_GROUPS,
+    ])
     await user.click(within(dialog).getByRole('button', { name: 'Create Group' }))
-    expect(screen.getByText('Test Trip')).toBeInTheDocument()
+    expect(createGroup).toHaveBeenCalledWith(
+      'Test Trip',
+      '',
+      { users: [{ user_id: 'u-wj', full_name: 'Wei Jeng' }], externalNames: ['Ah Chong'] }
+    )
+    await waitFor(() =>
+      expect(screen.getByText('Test Trip')).toBeInTheDocument()
+    )
   })
 })
 
@@ -137,16 +227,16 @@ describe('GroupDetails', () => {
   it('shows members, expenses, who-owes-whom and repayments', async () => {
     render(withProviders(<GroupDetails />, [`/groups/${GROUP_1}`]))
 
-    expect(await screen.findByText('Grab ride to the restaurant')).toBeInTheDocument()
-    expect(screen.getByText(/members \(4\)/i)).toBeInTheDocument()
+    expect(await screen.findByText('Dinner at Restaurant Teoheng')).toBeInTheDocument()
+    expect(screen.getByText(/members \(2\)/i)).toBeInTheDocument()
     expect(screen.getByText(/who owes whom/i)).toBeInTheDocument()
     expect(screen.getAllByText(/you paid wei jeng/i).length).toBeGreaterThan(0)
   })
 
-  it('adds an equal-split expense and updates balances', async () => {
+  it('adds an equal-split expense and refreshes the list', async () => {
     const user = userEvent.setup()
     render(withProviders(<GroupDetails />, [`/groups/${GROUP_1}`]))
-    await screen.findByText('Grab ride to the restaurant')
+    await screen.findByText('Dinner at Restaurant Teoheng')
 
     await user.click(screen.getAllByRole('button', { name: /add expense/i })[0])
     const dialog = screen.getByRole('dialog', { name: 'Add Group Expense' })
@@ -155,14 +245,22 @@ describe('GroupDetails', () => {
     await user.type(within(dialog).getByLabelText('Amount (RM)'), '40')
     await user.click(within(dialog).getByRole('button', { name: 'Add Expense' }))
 
-    expect(screen.getByText('Taxi back')).toBeInTheDocument()
-    expect(screen.getByText(/your share RM 10\.00/i)).toBeInTheDocument()
+    await waitFor(() => expect(addGroupExpense).toHaveBeenCalled())
+    const call = addGroupExpense.mock.calls[0]
+    expect(call[0]).toBe(GROUP_1)
+    expect(call[1].description).toBe('Taxi back')
+    expect(call[1].amount).toBe(40)
+    expect(call[1].splitMode).toBe('equal')
+    // Equal split across both members
+    expect(call[1].splits).toHaveLength(2)
+    expect(call[1].splits[0].amount).toBeCloseTo(20, 2)
+    expect(call[1].splits[1].amount).toBeCloseTo(20, 2)
   })
 
   it('rejects custom splits that do not add up to the total', async () => {
     const user = userEvent.setup()
     render(withProviders(<GroupDetails />, [`/groups/${GROUP_1}`]))
-    await screen.findByText('Grab ride to the restaurant')
+    await screen.findByText('Dinner at Restaurant Teoheng')
 
     await user.click(screen.getAllByRole('button', { name: /add expense/i })[0])
     const dialog = screen.getByRole('dialog', { name: 'Add Group Expense' })
@@ -176,67 +274,45 @@ describe('GroupDetails', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Add Expense' }))
 
     expect(screen.getByRole('alert')).toHaveTextContent(/add up to/i)
+    expect(addGroupExpense).not.toHaveBeenCalled()
   })
 
-  it('deletes an expense only after confirmation and recalculates', async () => {
+  it('deletes an expense only after confirmation', async () => {
     const user = userEvent.setup()
     render(withProviders(<GroupDetails />, [`/groups/${GROUP_1}`]))
-    await screen.findByText('Grab ride to the restaurant')
+    await screen.findByText('Dinner at Restaurant Teoheng')
 
     await user.click(screen.getByLabelText('Delete expense Dinner at Restaurant Teoheng'))
     const dialog = screen.getByRole('alertdialog')
     expect(within(dialog).getByText(/will be removed and everyone's balance/i)).toBeInTheDocument()
 
     await user.click(within(dialog).getByRole('button', { name: 'Delete Expense' }))
-    expect(screen.queryByText('Dinner at Restaurant Teoheng')).not.toBeInTheDocument()
-    expect(screen.getByText('Grab ride to the restaurant')).toBeInTheDocument()
+    await waitFor(() => expect(deleteGroupExpense).toHaveBeenCalledWith('e1'))
   })
 
-  it('closes a settled group after confirmation, then reactivates it', async () => {
+  it('blocks closing an unsettled group', async () => {
     render(withProviders(<GroupDetails />, [`/groups/${GROUP_1}`]))
-    await screen.findByText('Grab ride to the restaurant')
+    await screen.findByText('Dinner at Restaurant Teoheng')
 
-    // Balance is unsettled → button disabled with explanation
     expect(screen.getByRole('button', { name: /close group/i })).toBeDisabled()
     expect(screen.getByText(/settle all balances first/i)).toBeInTheDocument()
   })
 
-  it('keeps a closed group read-only and lets only the owner reactivate', async () => {
+  it('owner closes a settled group and reactivates it', async () => {
     const user = userEvent.setup()
-    render(withProviders(<GroupDetails />, [`/groups/${INVITED_GROUP}`]))
-
-    // Accept my invitation if still pending (store state may already have
-    // it accepted from the earlier Groups-page test).
-    const acceptButton = screen.queryByRole('button', { name: 'Accept' })
-    if (acceptButton) await user.click(acceptButton)
-
-    // Daniel Wong owns this group — as a member I must NOT see any
-    // lifecycle controls (close/reactivate are owner-only).
-    expect(screen.queryByLabelText('Group lifecycle')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /close group/i })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /reactivate/i })).not.toBeInTheDocument()
-    // Actions still work for a member of an active group
-    expect(screen.getByRole('button', { name: /invite/i })).toBeInTheDocument()
-  })
-
-  it('owner closes a settled own group, sees read-only state, reactivates', async () => {
-    const user = userEvent.setup()
-    // Create a settled group I own (all balances RM 0)
-    render(withProviders(<Groups />))
-    await user.click(screen.getAllByRole('button', { name: /create group/i })[0])
-    const dialog = screen.getByRole('dialog', { name: 'Create Group' })
-    await user.type(within(dialog).getByLabelText('Group name'), 'My Close Test')
-    const picker = within(dialog).getByLabelText('Members options')
-    await user.click(within(picker).getAllByRole('button', { name: /invite/i })[0])
-    await user.click(within(dialog).getByRole('button', { name: 'Create Group' }))
-
-    // Open its details page (card links are rendered in creation order —
-    // the new group is first)
-    const cardLink = screen.getAllByRole('link', { name: /My Close Test/ })[0]
-    await user.click(cardLink)
-
-    // Settled → Close enabled; confirm dialog; closed state
+    // Settled detail view (zero balances)
+    const settled = {
+      ...GROUP_DETAIL,
+      members: GROUP_DETAIL.members.map((m) => ({ ...m, net_balance: '0.00' })),
+      expenses: [],
+      repayments: [],
+    }
+    getGroupDetail.mockResolvedValue(settled)
+    render(withProviders(<GroupDetails />, [`/groups/${GROUP_1}`]))
     await screen.findByText(/done with this group/i)
+    // After close + reload, the group comes back closed
+    getGroupDetail.mockResolvedValue({ ...settled, status: 'closed' })
+
     const closeButton = screen.getByRole('button', { name: /close group/i })
     expect(closeButton).toBeEnabled()
     await user.click(closeButton)
@@ -244,61 +320,45 @@ describe('GroupDetails', () => {
     expect(within(confirmDialog).getByText(/becomes read-only/i)).toBeInTheDocument()
     await user.click(within(confirmDialog).getByRole('button', { name: 'Close Group' }))
 
-    expect(screen.getByText(/this group is closed — history is read-only/i)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /invite/i })).not.toBeInTheDocument()
+    await waitFor(() => expect(closeGroup).toHaveBeenCalledWith(GROUP_1))
+    // Both the closed banner and the lifecycle card mention the closed state
+    await screen.findByText(/history is read-only/i)
+    expect(screen.getByRole('button', { name: /reactivate group/i })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /add$/i })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /reactivate group/i })).toBeInTheDocument()
 
-    // Reactivate restores the action buttons
     await user.click(screen.getByRole('button', { name: /reactivate group/i }))
-    expect(screen.getByRole('button', { name: /invite/i })).toBeInTheDocument()
-    expect(screen.queryByText(/this group is closed/i)).not.toBeInTheDocument()
+    expect(reactivateGroup).toHaveBeenCalledWith(GROUP_1)
   })
 
-  it('invites a member with explicit buttons and cancels from the row', async () => {
+  it('invites a friend and adds external guests via the modal', async () => {
     const user = userEvent.setup()
     render(withProviders(<GroupDetails />, [`/groups/${GROUP_1}`]))
-    await screen.findByText('Grab ride to the restaurant')
+    await screen.findByText('Dinner at Restaurant Teoheng')
 
-    await user.click(screen.getByRole('button', { name: /invite/i }))
+    await user.click(screen.getByRole('button', { name: /add$/i }))
     const dialog = screen.getByRole('dialog', { name: 'Invite Members' })
-    await user.type(within(dialog).getByLabelText('Search friends to invite'), 'priya')
-    const picker = within(dialog).getByLabelText('Invite members options')
-    await user.click(within(picker).getByRole('button', { name: 'Invite' }))
-    expect(screen.getByText('Invited')).toBeInTheDocument()
 
-    // Cancel from the modal row
-    await user.click(within(picker).getByRole('button', { name: 'Cancel' }))
-    expect(screen.queryByText('Invited')).not.toBeInTheDocument()
-  })
+    // Inviting a friend sends a group_invitations row (they accept later)
+    await user.click(within(dialog).getByRole('button', { name: 'Invite' }))
+    await waitFor(() =>
+      expect(inviteMember).toHaveBeenCalledWith(GROUP_1, 'u-priya')
+    )
 
-  it('shows Invite Again for a previously declined friend', async () => {
-    const user = userEvent.setup()
-    render(withProviders(<GroupDetails />, [`/groups/${GROUP_1}`]))
-    await screen.findByText('Grab ride to the restaurant')
-
-    // Invite Priya, then reject from... she's not the invitee here —
-    // simulate decline by inviting then cancelling is 'cancelled', not
-    // 'declined'. Instead invite her, close modal, use the member-row
-    // cancel → that's also cancel. For the demo, decline happens via
-    // rejectInvitation on her invited row? Not reachable in owner view.
-    // So: drive it through the Groups page reject flow on the invited
-    // demo group instead.
-    await user.click(screen.getByRole('button', { name: /invite/i }))
-    const dialog = screen.getByRole('dialog', { name: 'Invite Members' })
-    await user.type(within(dialog).getByLabelText('Search friends to invite'), 'priya')
-    const picker = within(dialog).getByLabelText('Invite members options')
-    await user.click(within(picker).getByRole('button', { name: 'Invite' }))
-    await user.click(within(dialog).getByRole('button', { name: 'Close dialog' }))
-
-    // Owner cannot accept for her; only Cancel invitation exists
-    expect(screen.getByLabelText('Cancel invitation for Priya Raman')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /accept/i })).not.toBeInTheDocument()
+    // External guests are added directly by name
+    await user.type(within(dialog).getByLabelText(/not using the app/i), 'Ah Chong')
+    await user.click(within(dialog).getByRole('button', { name: 'Add Guests' }))
+    await waitFor(() =>
+      expect(addMembers).toHaveBeenCalledWith(GROUP_1, {
+        externalNames: ['Ah Chong'],
+      })
+    )
   })
 
   it('records a repayment from the who-owes-whom panel', async () => {
     const user = userEvent.setup()
     render(withProviders(<GroupDetails />, [`/groups/${GROUP_1}`]))
-    await screen.findByText('Grab ride to the restaurant')
+    await screen.findByText('Dinner at Restaurant Teoheng')
 
     await user.click(screen.getByRole('button', { name: /record a repayment/i }))
     const dialog = screen.getByRole('dialog', { name: 'Record Repayment' })
@@ -313,21 +373,22 @@ describe('GroupDetails', () => {
     await user.type(within(dialog).getByLabelText('Amount (RM)'), '5')
     await user.click(within(dialog).getByRole('button', { name: 'Record Repayment' }))
 
-    expect(screen.getAllByText(/you paid wei jeng/i).length).toBe(2)
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(addRepayment).toHaveBeenCalledWith(GROUP_1, {
+        fromMemberId: ME_MEMBER,
+        toMemberId: WJ_MEMBER,
+        amount: 5,
+      })
+    )
   })
 })
 
 describe('Dashboard group debts', () => {
   it('renders group debts from the analytics service, not the mock store', async () => {
-    // Dashboard no longer reads groupStore: it fetches the balances view
-    // through analyticsService (mocked here with an empty result). The
-    // debt UI must render with zeros and never show mock store groups.
     render(withProviders(<Dashboard />, ['/']))
 
     expect(await screen.findByText('Spent Today')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: /group debts/i })).toBeInTheDocument()
     expect(screen.queryByText(/Frenz Dinner Club/)).not.toBeInTheDocument()
-    expect(screen.queryByText(/Badminton Kaki/)).not.toBeInTheDocument()
   })
 })

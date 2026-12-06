@@ -1,43 +1,42 @@
 /**
- * Groups list — demo module backed by the in-memory groupStore so edits
- * persist while navigating. Search + status filter chips, invitation
- * cards (accept/reject in the invitee's own context), and group cards
- * for active/closed groups. Backend phase swaps store calls for Supabase.
+ * Groups list — backed by Supabase via groupService. Search + status
+ * filter chips and group cards with the user's derived balance and
+ * settlement suggestions. Create Group modal supports registered friends
+ * (direct-add, from the friends tables) and external members by name.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight, Check, Plus, Search, Users, X } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
 import Modal from '../../components/common/Modal'
-import MemberPicker from '../../components/common/MemberPicker'
 import Button from '../../components/common/Button'
 import { Avatar } from '../../components/common/Navbar'
 import { useFab } from '../../components/common/FabContext'
+import { useAuth } from '../../contexts/AuthContext'
 import {
-  getGroups,
-  subscribe,
+  getMyGroups,
   createGroup,
+  getFriendOptions,
+  getMyInvitations,
   acceptInvitation,
-  rejectInvitation,
-  MY_ID,
-} from '../../data/mock/groupStore'
+  declineInvitation,
+} from '../../services/groupService'
 import { formatCurrency } from '../../utils/formatCurrency'
 
 const FILTERS = [
   { value: 'all', label: 'All' },
   { value: 'active', label: 'Active' },
-  { value: 'invitations', label: 'Invitations' },
   { value: 'closed', label: 'Closed' },
 ]
 
 /** One-liner settlement suggestions: who should pay whom to zero out. */
 function suggestSettlements(members) {
   const debtors = members
-    .filter((m) => m.status !== 'invited' && Number(m.net_balance) < -0.004)
+    .filter((m) => Number(m.net_balance) < -0.004)
     .map((m) => ({ ...m, left: Number(m.net_balance) }))
     .sort((a, b) => a.left - b.left)
   const creditors = members
-    .filter((m) => m.status !== 'invited' && Number(m.net_balance) > 0.004)
+    .filter((m) => Number(m.net_balance) > 0.004)
     .map((m) => ({ ...m, left: Number(m.net_balance) }))
     .sort((a, b) => b.left - a.left)
 
@@ -46,7 +45,11 @@ function suggestSettlements(members) {
   let j = 0
   while (i < debtors.length && j < creditors.length) {
     const pay = Math.min(-debtors[i].left, creditors[j].left)
-    moves.push({ from: debtors[i].full_name, to: creditors[j].full_name, amount: pay })
+    moves.push({
+      fromName: debtors[i].display_name,
+      toName: creditors[j].display_name,
+      amount: pay,
+    })
     debtors[i].left += pay
     creditors[j].left -= pay
     if (Math.abs(debtors[i].left) < 0.005) i++
@@ -55,13 +58,40 @@ function suggestSettlements(members) {
   return moves
 }
 
-/** Invitation card — shows group basics WITHOUT internal expenses or
-    balances; acceptance lives here (the invitee's own context). */
-function InvitationCard({ group, inviterName, onAccept, onReject }) {
-  const others = group.members.filter((m) => m.user_id !== MY_ID).slice(0, 5)
+/** Invitation card — group basics only; no internal money data. */
+function InvitationCard({ invitation, onAccept, onDecline }) {
+  const g = invitation.group
+  // Never silently vanish: if the group preview is unavailable (RLS or
+  // a fetch hiccup), render a minimal card so the user can still respond.
+  if (!g) {
+    return (
+      <article
+        aria-label="Group invitation"
+        className="rounded-card border-2 border-accent/40 bg-white p-5 shadow-[0_8px_24px_rgba(246,32,136,0.12)]"
+      >
+        <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[10px] font-semibold text-accent">
+          Invitation
+        </span>
+        <p className="mt-2 text-sm text-ink/60">
+          You have been invited to a group by{' '}
+          <span className="font-medium">{invitation.inviterName}</span>.
+        </p>
+        <div className="mt-4 flex gap-2">
+          <Button className="flex-1" onClick={onAccept}>
+            <Check size={16} />
+            Accept
+          </Button>
+          <Button variant="secondary" className="flex-1" onClick={onDecline}>
+            <X size={16} />
+            Decline
+          </Button>
+        </div>
+      </article>
+    )
+  }
   return (
     <article
-      aria-label={`Invitation to ${group.name}`}
+      aria-label={`Invitation to ${g.name}`}
       className="rounded-card border-2 border-accent/40 bg-white p-5 shadow-[0_8px_24px_rgba(246,32,136,0.12)]"
     >
       <div className="flex items-start justify-between gap-3">
@@ -69,50 +99,35 @@ function InvitationCard({ group, inviterName, onAccept, onReject }) {
           <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[10px] font-semibold text-accent">
             Invitation
           </span>
-          <h2 className="mt-1.5 truncate text-base font-semibold text-ink">{group.name}</h2>
-          {group.description && (
-            <p className="mt-0.5 truncate text-xs text-ink/50">{group.description}</p>
+          <h2 className="mt-1.5 truncate text-base font-semibold text-ink">{g.name}</h2>
+          {g.description && (
+            <p className="mt-0.5 truncate text-xs text-ink/50">{g.description}</p>
           )}
           <p className="mt-1 text-xs text-ink/60">
-            Invited by <span className="font-medium">{inviterName}</span>
+            Invited by <span className="font-medium">{invitation.inviterName}</span>
           </p>
         </div>
       </div>
-
-      <div className="mt-3 flex items-center gap-1">
-        {others.map((m) => (
-          <Avatar key={m.user_id} name={m.full_name} colorIndex={m.full_name.length % 4} />
-        ))}
-        {others.length === 0 && (
-          <span className="text-xs text-ink/50">No members have joined yet</span>
-        )}
-        {others.length > 0 && (
-          <span className="ml-2 flex items-center gap-1 text-xs text-ink/50">
-            <Users size={12} />
-            {others.length}
-          </span>
-        )}
-      </div>
-
       <div className="mt-4 flex gap-2">
         <Button className="flex-1" onClick={onAccept}>
           <Check size={16} />
           Accept
         </Button>
-        <Button variant="secondary" className="flex-1" onClick={onReject}>
+        <Button variant="secondary" className="flex-1" onClick={onDecline}>
           <X size={16} />
-          Reject
+          Decline
         </Button>
       </div>
     </article>
   )
 }
 
-function GroupCard({ group }) {
+function GroupCard({ group, myUserId }) {
   const closed = group.status === 'closed'
-  const me = group.members.find((m) => m.user_id === MY_ID)
+  const me = group.members.find((m) => m.user_id === myUserId)
   const myBalance = me ? Number(me.net_balance) : 0
   const settlements = suggestSettlements(group.members)
+  const nameOf = (m) => (m.user_id === myUserId ? 'You' : m.display_name)
 
   return (
     <Link
@@ -140,14 +155,14 @@ function GroupCard({ group }) {
 
       <div className="mt-3 flex items-center gap-1">
         {group.members.slice(0, 5).map((m) => (
-          <Avatar key={m.user_id} name={m.full_name} colorIndex={m.full_name.length % 4} />
+          <Avatar key={m.id} name={m.display_name} colorIndex={m.display_name.length % 4} />
         ))}
         {group.members.length > 5 && (
           <span className="text-xs text-ink/50">+{group.members.length - 5}</span>
         )}
         <span className="ml-2 flex items-center gap-1 text-xs text-ink/50">
           <Users size={12} />
-          {group.members.filter((m) => m.status !== 'invited').length}
+          {group.members.length}
         </span>
       </div>
 
@@ -169,7 +184,7 @@ function GroupCard({ group }) {
             <p className="mt-2 rounded-xl bg-primary-light/20 px-3 py-2 text-xs text-ink/60">
               {settlements
                 .slice(0, 2)
-                .map((s) => `${s.from} pays ${s.to} ${formatCurrency(s.amount)}`)
+                .map((s) => `${s.fromName} pays ${s.toName} ${formatCurrency(s.amount)}`)
                 .join(' · ')}
               {settlements.length > 2 ? ` · +${settlements.length - 2} more` : ''}
             </p>
@@ -185,29 +200,46 @@ function GroupCard({ group }) {
   )
 }
 
-/** Create Group modal shared by the desktop button and the mobile FAB. */
-function CreateGroupModal({ open, onClose }) {
+/** Create Group modal — direct-add members. Registered friends come from
+    the friends tables; external members are typed by display name. */
+function CreateGroupModal({ open, onClose, friends, onCreated }) {
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
-  const [memberIds, setMemberIds] = useState(() => new Set())
+  const [pickedIds, setPickedIds] = useState(() => new Set())
+  const [externalInput, setExternalInput] = useState('')
   const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
 
   function submit(e) {
     e.preventDefault()
+    setError('')
     if (!name.trim()) {
       setError('Please give the group a name.')
       return
     }
-    if (memberIds.size === 0) {
-      setError('Invite at least one member — a group needs two people or more.')
+    const externalNames = externalInput
+      .split(',')
+      .map((n) => n.trim())
+      .filter(Boolean)
+    if (pickedIds.size === 0 && externalNames.length === 0) {
+      setError('Invite at least one friend or add a guest by name.')
       return
     }
-    createGroup(name.trim(), description.trim(), [...memberIds])
-    setName('')
-    setDescription('')
-    setMemberIds(new Set())
-    setError('')
-    onClose()
+    setSaving(true)
+    createGroup(name.trim(), description.trim(), {
+      users: friends.filter((f) => pickedIds.has(f.user_id)),
+      externalNames,
+    })
+      .then(() => {
+        setName('')
+        setDescription('')
+        setPickedIds(new Set())
+        setExternalInput('')
+        onClose()
+        onCreated?.()
+      })
+      .catch((err) => setError(err.message ?? 'Could not create the group.'))
+      .finally(() => setSaving(false))
   }
 
   const inputClass =
@@ -251,33 +283,71 @@ function CreateGroupModal({ open, onClose }) {
           />
         </div>
 
-        {/* Initial invitations: you join automatically as owner */}
+        {/* Registered friends — direct-add */}
         <div>
           <p className="mb-1 text-sm font-medium text-ink/80">
-            Invite members <span className="text-ink/50">(you are added automatically)</span>
+            Invite friends <span className="text-ink/50">(they accept from their Groups page)</span>
           </p>
-          <MemberPicker
-            variant="invite"
-            selectedIds={memberIds}
-            onInvite={(id) => setMemberIds((prev) => new Set(prev).add(id))}
-            onToggle={(id) =>
-              setMemberIds((prev) => {
-                const next = new Set(prev)
-                next.delete(id)
-                return next
-              })
-            }
-            searchLabel="Search friends to invite to the group"
-            hint="Tap Invite to send an invitation — Cancel to withdraw it."
+          {friends.length === 0 ? (
+            <p className="rounded-xl bg-primary-light/10 px-3 py-2 text-xs text-ink/50">
+              No friends yet — add friends in the Community, or type names below.
+            </p>
+          ) : (
+            <ul className="max-h-40 space-y-1 overflow-y-auto rounded-xl border border-primary-light bg-primary-light/10 p-2">
+              {friends.map((f) => {
+                const picked = pickedIds.has(f.user_id)
+                return (
+                  <li key={f.user_id}>
+                    <button
+                      type="button"
+                      aria-pressed={picked}
+                      onClick={() =>
+                        setPickedIds((prev) => {
+                          const next = new Set(prev)
+                          if (picked) next.delete(f.user_id)
+                          else next.add(f.user_id)
+                          return next
+                        })
+                      }
+                      className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm transition ${
+                        picked ? 'bg-primary text-white' : 'bg-white text-ink hover:bg-primary-light/30'
+                      }`}
+                    >
+                      <Avatar name={f.full_name} colorIndex={f.full_name.length % 4} />
+                      <span className="min-w-0 flex-1 truncate">{f.full_name}</span>
+                      {picked && <span className="text-xs">will be invited</span>}
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </div>
+
+        {/* External members — not registered in the app */}
+        <div>
+          <label htmlFor="group-external" className="mb-1 block text-sm font-medium text-ink/80">
+            Not using the app? <span className="text-ink/50">(optional)</span>
+          </label>
+          <input
+            id="group-external"
+            type="text"
+            value={externalInput}
+            onChange={(e) => setExternalInput(e.target.value)}
+            placeholder="Names separated by commas, e.g. Ah Chong, Mei Ling"
+            className={inputClass}
           />
+          <p className="mt-1 text-xs text-ink/50">
+            They join by name and share splits like everyone else.
+          </p>
         </div>
 
         <div className="flex gap-2 pt-1">
           <Button type="button" variant="secondary" className="flex-1" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" className="flex-1">
-            Create Group
+          <Button type="submit" className="flex-1" disabled={saving}>
+            {saving ? 'Creating…' : 'Create Group'}
           </Button>
         </div>
       </form>
@@ -286,62 +356,75 @@ function CreateGroupModal({ open, onClose }) {
 }
 
 export default function Groups() {
-  const [groups, setGroups] = useState(getGroups)
+  const { user } = useAuth()
+  const [groups, setGroups] = useState([])
+  const [friends, setFriends] = useState([])
+  const [invitations, setInvitations] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [filter, setFilter] = useState('all')
   const [search, setSearch] = useState('')
   const [modalOpen, setModalOpen] = useState(false)
   const fab = useFab()
 
-  useEffect(() => subscribe(setGroups), [])
+  const load = useCallback(async () => {
+    setLoading(true)
+    setLoadError('')
+    try {
+      setGroups(await getMyGroups())
+      setInvitations(await getMyInvitations())
+    } catch (err) {
+      setLoadError(err.message ?? 'Could not load your groups.')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    load()
+    getFriendOptions()
+      .then(setFriends)
+      .catch(() => setFriends([]))
+  }, [load])
 
   // Register the Create Group modal as this page's mobile FAB action.
   useEffect(() => {
     fab?.setAction({
       label: 'Create Group',
-      content: <CreateGroupModal onClose={() => setModalOpen(false)} />,
+      content: (
+        <CreateGroupModal
+          onClose={() => setModalOpen(false)}
+          friends={friends}
+          onCreated={load}
+        />
+      ),
     })
     return () => fab?.setAction(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [friends])
 
   const query = search.trim().toLowerCase()
-
-  const myInvitations = useMemo(
-    () =>
-      groups.filter(
-        (g) =>
-          g.members.some((m) => m.user_id === MY_ID && m.status === 'invited')
-      ),
-    [groups]
-  )
-
-  const myGroups = useMemo(
-    () =>
-      groups.filter(
-        (g) =>
-          // I'm a joined (non-invited) member and it's not an invitation
-          g.members.some((m) => m.user_id === MY_ID && m.status !== 'invited')
-      ),
-    [groups]
-  )
-
   const matches = (g) =>
     !query ||
     g.name.toLowerCase().includes(query) ||
     (g.description ?? '').toLowerCase().includes(query)
 
-  const visibleInvitations =
-    filter === 'all' || filter === 'invitations'
-      ? myInvitations.filter(matches)
-      : []
-  const visibleGroups = myGroups
+  const visibleGroups = groups
     .filter(matches)
     .filter((g) => filter === 'all' || filter === g.status)
+  const visibleInvitations = invitations.filter((inv) =>
+    filter === 'all' || filter === 'active' ? true : false
+  )
+  const myUserId = user?.id
 
-  function inviterOf(group) {
-    // The demo's invites carry no inviter id — fall back to the owner.
-    const owner = group.members.find((m) => m.is_owner)
-    return owner?.full_name ?? 'a friend'
+  async function handleAccept(inv) {
+    await acceptInvitation(inv.id)
+    load()
+  }
+
+  async function handleDecline(inv) {
+    await declineInvitation(inv.id)
+    load()
   }
 
   return (
@@ -387,21 +470,36 @@ export default function Groups() {
           </Button>
         </div>
 
+        {loadError && (
+          <div
+            role="alert"
+            className="rounded-2xl border border-expense/30 bg-expense/10 px-4 py-3 text-sm text-expense"
+          >
+            {loadError}{' '}
+            <button onClick={load} className="font-semibold underline">
+              Retry
+            </button>
+          </div>
+        )}
+
         {visibleInvitations.length > 0 && (
           <section aria-label="Your invitations" className="space-y-3">
-            {visibleInvitations.map((g) => (
+            {visibleInvitations.map((inv) => (
               <InvitationCard
-                key={g.id}
-                group={g}
-                inviterName={inviterOf(g)}
-                onAccept={() => acceptInvitation(g.id, MY_ID)}
-                onReject={() => rejectInvitation(g.id, MY_ID)}
+                key={inv.id}
+                invitation={inv}
+                onAccept={() => handleAccept(inv)}
+                onDecline={() => handleDecline(inv)}
               />
             ))}
           </section>
         )}
 
-        {visibleGroups.length === 0 && visibleInvitations.length === 0 ? (
+        {loading ? (
+          <div className="rounded-card border border-primary-light/60 bg-white p-10 text-center text-sm text-ink/50">
+            Loading your groups…
+          </div>
+        ) : visibleGroups.length === 0 && visibleInvitations.length === 0 ? (
           <div className="rounded-card border border-primary-light/60 bg-white p-10 text-center">
             <p className="text-sm font-medium text-ink">
               {query ? 'No groups match your search' : 'No groups here yet'}
@@ -413,12 +511,16 @@ export default function Groups() {
             </p>
           </div>
         ) : (
-          visibleGroups.map((group) => <GroupCard key={group.id} group={group} />)
+          visibleGroups.map((group) => (
+            <GroupCard key={group.id} group={group} myUserId={myUserId} />
+          ))
         )}
 
         <CreateGroupModal
           open={modalOpen}
           onClose={() => setModalOpen(false)}
+          friends={friends}
+          onCreated={load}
         />
       </div>
     </MainLayout>

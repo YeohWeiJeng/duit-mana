@@ -91,6 +91,117 @@ strings in `src/services/expenseService.js` accordingly.
 
 ---
 
+## Fix 004 — 2026-12-06: group_members insert policy blocked direct-add
+
+**Symptom:** `new row violates row-level security policy for table
+"group_members"` when the owner direct-added a registered friend.
+
+**Cause:** the 004 policy included
+`(user_id is null or user_id = auth.uid() or is_external = true)` —
+leftover caution from the invitation-flow design. Direct-add (agreed
+MVP) inserts friend rows with their user_id and is_external = false,
+which matched no branch.
+
+**Fix:** migration 011 replaces the policy — the owner may insert any
+member row into their own group:
+
+```sql
+drop policy if exists "Owner can add members" on public.group_members;
+
+create policy "Owner can add members"
+  on public.group_members
+  for insert
+  with check (
+    exists (
+      select 1 from public.expense_groups g
+      where g.id = group_id and g.owner_id = auth.uid ()
+    )
+  );
+```
+
+---
+
+## Fix 005 — 2026-12-06: group_expenses had no DELETE policy
+
+**Symptom:** deleting a group expense did nothing (row stayed; the UI
+reloaded with the expense still present).
+
+**Cause:** migration 005 created SELECT + INSERT policies on
+group_expenses but no DELETE policy — with RLS enabled, Postgres denies
+any delete that no policy permits.
+
+**Fix:** migration 012 adds a member-scoped delete:
+
+```sql
+create policy "Members can delete group expenses"
+  on public.group_expenses
+  for delete
+  using (public.is_group_member (group_id));
+```
+
+Splits cascade via the FK. Lesson: every table with RLS needs a policy
+for every operation the app performs — a missing one fails silently.
+
+---
+
+## Fix 006 — 2026-12-06: owner member row stored the literal 'You'
+
+**Symptom:** in another member's view, the owner appeared as "You" and
+the viewer appeared under their real name — 'You' had been persisted as
+display_name at group creation.
+
+**Cause:** createGroup hardcoded `display_name: 'You'` for the owner
+row. "You" is viewer-relative and must be computed at render time
+(`user_id === myUserId ? 'You' : display_name`), never stored.
+
+**Fix (code):** createGroup now stores the creator's real profile name.
+**Fix (data, run in SQL Editor):**
+
+```sql
+update public.group_members gm
+set display_name = p.full_name
+from auth.users u
+join public.profiles p on p.id = u.id
+where gm.user_id = u.id and gm.display_name = 'You';
+```
+
+---
+
+## Fix 007 — 2026-12-06: invitation card invisible (RLS filtered the embed)
+
+**Symptom:** the invitee's Groups page showed no invitation card, though
+the invitation row existed and the API returned 200.
+
+**Cause:** the invitation query embeds `group:group_id (...)` so the
+card can show the group name. RLS applies to embeds — the invitee is
+not yet a member, so the `expense_groups` SELECT policy
+(`is_group_member(id)` or owner) filtered the embedded row out,
+returning `group: null`; the card component rendered null.
+
+**Fix:** migration 014 — invitees with a PENDING invitation can read
+the group row (name/description only; balances and expenses stay
+protected by their own policies):
+
+```sql
+create policy "Invited users can preview the group"
+  on public.expense_groups
+  for select
+  using (
+    exists (
+      select 1 from public.group_invitations gi
+      where gi.group_id = id
+        and gi.to_user = auth.uid ()
+        and gi.status = 'sent'
+    )
+  );
+```
+
+**Lesson:** RLS applies to embedded resources too. A query can return
+its parent row while the embed silently comes back null — check embeds
+when something "renders nothing".
+
+---
+
 ## Standing rule for the team
 
 Any future schema change (new table, column, policy) is **never** done as
