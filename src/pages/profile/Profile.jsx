@@ -841,7 +841,7 @@ function ManageCategoriesSection({ categories, onReload }) {
               }}
               aria-label={`Rename category ${c.name}`}
               autoFocus
-              className={`${inputClass} min-w-0 flex-1 !py-1.5 text-xs`}
+              className={`${inputClass} min-w-0 flex-1 py-1.5! text-xs`}
             />
             <button
               type="button"
@@ -946,7 +946,7 @@ function ManageCategoriesSection({ categories, onReload }) {
           onChange={(e) => setNewName(e.target.value)}
           aria-label="New category name"
           placeholder="New category name"
-          className={`${inputClass} min-w-0 flex-1 !py-1.5 text-xs`}
+          className={`${inputClass} min-w-0 flex-1 py-1.5! text-xs`}
         />
         <select
           value={newType}
