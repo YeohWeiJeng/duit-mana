@@ -72,72 +72,80 @@ function TransactionRow({ tx, onEdit, onDelete }) {
   return (
     <li className="group px-4 py-3 transition hover:bg-primary-light/15">
       <div className="flex items-center gap-3">
-      <span
-        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${
-          isIncome
-            ? 'bg-teal text-income'
-            : isTransfer
-              ? 'bg-periwinkle text-primary'
-              : 'bg-primary-light text-ink'
-        }`}
-      >
-        {(isTransfer ? 'Transfer' : tx.categories?.name ?? '—').slice(0, 2).toUpperCase()}
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium text-ink">{tx.title}</p>
-        {tx.description && (
-          <p className="truncate text-xs italic text-ink/50">{tx.description}</p>
-        )}
-        <p className="truncate text-xs text-ink/50">{subline}</p>
-      </div>
-      <div className="text-right">
-        <p
-          className={`text-sm font-semibold ${
-            isIncome ? 'text-income' : isTransfer ? 'text-primary' : 'text-expense'
+        <span
+          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${
+            isIncome
+              ? 'bg-teal text-income'
+              : isTransfer
+                ? 'bg-periwinkle text-primary'
+                : 'bg-primary-light text-ink'
           }`}
         >
-          {isIncome ? '+' : isTransfer ? '' : '−'}
-          {formatCurrency(Number(tx.amount))}
-        </p>
-        <p className="text-xs text-ink/40">{time}</p>
-      </div>
-      <div className="flex shrink-0 gap-1 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
-        {items.length > 0 && (
+          {(isTransfer ? 'Transfer' : tx.categories?.name ?? '—').slice(0, 2).toUpperCase()}
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium text-ink">{tx.title}</p>
+          {tx.description && (
+            <p className="truncate text-xs italic text-ink/50">{tx.description}</p>
+          )}
+          <p className="truncate text-xs text-ink/50">{subline}</p>
+        </div>
+        {/* Fixed-width amount column: rows with and without the expand
+            chevron keep the amount right-aligned in the same position */}
+        <div className="w-24 shrink-0 text-right">
+          <p
+            className={`text-sm font-semibold ${
+              isIncome ? 'text-income' : isTransfer ? 'text-primary' : 'text-expense'
+            }`}
+          >
+            {isIncome ? '+' : isTransfer ? '' : '−'}
+            {formatCurrency(Number(tx.amount))}
+          </p>
+          <p className="text-xs text-ink/40">{time}</p>
+        </div>
+        {/* Actions occupy a fixed 3-slot column on every row — the expand
+            chevron renders as a disabled-looking placeholder when the
+            transaction has no items, so nothing shifts between rows */}
+        <div className="flex w-[104px] shrink-0 items-center justify-end gap-1 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
           <button
             type="button"
             onClick={() => setExpanded((v) => !v)}
-            aria-expanded={expanded}
-            aria-label={`${expanded ? 'Hide' : 'Show'} items for ${tx.title}`}
-            className="rounded-lg p-1.5 text-ink/40 hover:bg-primary-light/40 hover:text-ink"
+            aria-expanded={items.length > 0 ? expanded : undefined}
+            aria-label={
+              items.length > 0
+                ? `${expanded ? 'Hide' : 'Show'} items for ${tx.title}`
+                : `${tx.title} has no item details`
+            }
+            disabled={items.length === 0}
+            className="rounded-lg p-1.5 text-ink/30 enabled:text-ink/40 enabled:hover:bg-primary-light/40 enabled:hover:text-ink disabled:cursor-default"
           >
             <ChevronDown
               size={15}
-              className={`transition-transform ${expanded ? 'rotate-180' : ''}`}
+              className={`transition-transform ${expanded && items.length > 0 ? 'rotate-180' : ''}`}
             />
           </button>
-        )}
-        <button
-          type="button"
-          onClick={() => onEdit(tx)}
-          aria-label={`Edit ${tx.title}`}
-          className="rounded-lg p-1.5 text-ink/40 hover:bg-primary-light/40 hover:text-ink"
-        >
-          <Pencil size={15} />
-        </button>
-        <button
-          type="button"
-          onClick={() => onDelete(tx)}
-          aria-label={`Delete ${tx.title}`}
-          className="rounded-lg p-1.5 text-ink/40 hover:bg-expense/10 hover:text-expense"
-        >
-          <Trash2 size={15} />
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={() => onEdit(tx)}
+            aria-label={`Edit ${tx.title}`}
+            className="rounded-lg p-1.5 text-ink/40 hover:bg-primary-light/40 hover:text-ink"
+          >
+            <Pencil size={15} />
+          </button>
+          <button
+            type="button"
+            onClick={() => onDelete(tx)}
+            aria-label={`Delete ${tx.title}`}
+            className="rounded-lg p-1.5 text-ink/40 hover:bg-expense/10 hover:text-expense"
+          >
+            <Trash2 size={15} />
+          </button>
+        </div>
       </div>
       {expanded && items.length > 0 && (
         <ul
           aria-label={`Items in ${tx.title}`}
-          className="mt-2 ml-13 divide-y divide-primary-light/40 rounded-xl border border-primary-light/60 bg-white"
+          className="mt-2 ml-[52px] divide-y divide-primary-light/40 rounded-xl border border-primary-light/60 bg-white"
         >
           {items.map((item, i) => (
             <li
