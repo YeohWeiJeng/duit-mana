@@ -1,17 +1,19 @@
 /**
  * Profile page — the user's own profile plus their posting history.
  * Renders from the profiles schema (id, full_name, avatar_url,
- * created_at) plus demo-derived stats. The My Posts section lists every
- * post authored by the current user (from postStore) with search, filter
- * chips, sorting, pagination and edit/delete via ConfirmDialog.
- * Backend phase swaps the stores for Supabase queries.
+ * created_at) plus demo-derived stats. My Posts is live (Supabase via
+ * socialService: getUserPosts / updatePost / deletePost) with search,
+ * filter chips, sorting, pagination; other sections still read demo
+ * data until their modules' backend phases.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   CalendarDays,
+  Camera,
   Check,
   Heart,
+  ImagePlus,
   Lock,
   MessageCircle,
   Plus,
@@ -19,6 +21,7 @@ import {
   Search,
   Trash2,
   Wallet,
+  X,
 } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
 
@@ -31,6 +34,7 @@ function nowLocalInput() {
 }
 import Modal from '../../components/common/Modal'
 import ConfirmDialog from '../../components/common/ConfirmDialog'
+import Toast from '../../components/common/Toast'
 import Pagination from '../../components/common/Pagination'
 import Dropdown from '../../components/common/Dropdown'
 import Button from '../../components/common/Button'
@@ -49,20 +53,16 @@ async function findCategoryId(name, transactionType) {
   if (!match) throw new Error(`Missing "${name}" category in the database.`)
   return match.id
 }
-import categories from '../../data/mock/categories.json'
 import { mockTransactions as transactions } from '../../data/mock'
 import {
-  getPosts,
-  subscribe,
-  updatePost,
-  deletePost,
-  myPosts,
-  MY_ID,
-} from '../../data/mock/postStore'
-import {
-  getGroups,
-  subscribe as subscribeGroups,
-} from '../../data/mock/groupStore'
+  getUserPosts,
+  getRecentTransactionsForPost,
+  updatePost as updatePostInDb,
+  deletePost as deletePostInDb,
+  uploadPostImage,
+  deletePostImage,
+  extractStoragePathFromUrl,
+} from '../../services/socialService'
 import friendsData from '../../data/mock/friends.json'
 import { formatCurrency } from '../../utils/formatCurrency'
 
@@ -92,21 +92,74 @@ function currentBalance(account, balances) {
 /** Edit form — the shared composer pattern with `initial` prefill. The
     currently attached transaction is pinned above the options so it
     stays visible even outside the recent 5. */
-function EditPostModal({ open, onClose, initial, onSave, accounts }) {
-  const MY_EXPENSES = transactions
-    .filter((t) => t.transaction_type === 'expense')
-    .sort((a, b) => new Date(b.transaction_date) - new Date(a.transaction_date))
-    .map((t) => ({
-      ...t,
-      category_name: categories.find((c) => c.id === t.category_id)?.name ?? 'Uncategorised',
-      account_name:
-        (accounts ?? []).find((a) => a.id === t.account_id)?.name ?? '—',
-    }))
+function EditPostModal({ open, onClose, initial, onRequestConfirm, transactions: myExpenses }) {
+  const MY_EXPENSES = myExpenses ?? []
 
   const [content, setContent] = useState(initial?.content ?? '')
   const [attachedId, setAttachedId] = useState(initial?.transaction_id ?? '')
   const [hideAmount, setHideAmount] = useState(initial?.hide_amount ?? false)
   const [txQuery, setTxQuery] = useState('')
+
+  // Photo editing: pendingFile (File|null), pendingPreview
+  // (null = keep current, '' = remove, blob URL = new photo).
+  const [pendingFile, setPendingFile] = useState(null)
+  const [pendingPreview, setPendingPreview] = useState(null)
+  const [photoError, setPhotoError] = useState(null)
+  const galleryInputRef = useRef(null)
+  const cameraInputRef = useRef(null)
+
+  useEffect(() => {
+    return () => {
+      if (pendingPreview && pendingPreview.startsWith('blob:')) {
+        URL.revokeObjectURL(pendingPreview)
+      }
+    }
+  }, [pendingPreview])
+
+  // Reset the pending change when the modal closes (event-driven, not an
+  // effect reacting to `open`, to avoid cascading renders).
+  function handleModalClose() {
+    if (pendingPreview && pendingPreview.startsWith('blob:')) {
+      URL.revokeObjectURL(pendingPreview)
+    }
+    setPendingFile(null)
+    setPendingPreview(null)
+    setPhotoError(null)
+    onClose?.()
+  }
+
+  function selectPhoto(file) {
+    setPhotoError(null)
+    if (!file) return
+    if (!file.type || (!file.type.startsWith('image/') && !/\.(heic|heif)$/i.test(file.name))) {
+      setPhotoError('Please choose an image file (JPG, PNG, GIF or WebP).')
+      return
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setPhotoError('Photo must be 10 MB or smaller.')
+      return
+    }
+    if (pendingPreview && pendingPreview.startsWith('blob:')) {
+      URL.revokeObjectURL(pendingPreview)
+    }
+    setPendingFile(file)
+    setPendingPreview(URL.createObjectURL(file))
+  }
+
+  function clearPendingPhoto() {
+    if (pendingPreview && pendingPreview.startsWith('blob:')) {
+      URL.revokeObjectURL(pendingPreview)
+    }
+    setPendingFile(null)
+    setPendingPreview(null) // back to "keep current"
+    if (galleryInputRef.current) galleryInputRef.current.value = ''
+    if (cameraInputRef.current) cameraInputRef.current.value = ''
+  }
+
+  const removeRequested = pendingPreview === '' && !!initial?.image_url
+  // Show the current photo while a removal is pending (hint explains it).
+  const previewSrc =
+    pendingPreview === null || pendingPreview === '' ? initial?.image_url : pendingPreview
 
   const attachOptions = txQuery.trim()
     ? MY_EXPENSES.filter(
@@ -122,20 +175,24 @@ function EditPostModal({ open, onClose, initial, onSave, accounts }) {
   function submit(e) {
     e.preventDefault()
     if (!content.trim()) return
-    onSave({
+    // TC-PR-03: confirm before saving — the parent runs the update and
+    // owns the loading/toast states; the modal stays open until success.
+    // Photo tri-state: file → new upload, '' → remove, null → unchanged.
+    onRequestConfirm({
       content: content.trim(),
       transactionId: attached?.id ?? null,
       hideAmount: !!attached && hideAmount,
       amount: attached ? attached.amount : null,
+      photoFile: pendingFile,
+      photoAction: pendingFile ? 'replace' : removeRequested ? 'remove' : 'keep',
     })
-    onClose()
   }
 
   const inputClass =
     'w-full rounded-xl border border-primary-light bg-white px-4 py-2.5 text-sm text-ink placeholder-ink/40 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20'
 
   return (
-    <Modal open={open} onClose={onClose} title="Edit Post" maxWidth="max-w-md">
+    <Modal open={open} onClose={handleModalClose} title="Edit Post" maxWidth="max-w-md">
       <form onSubmit={submit} className="space-y-4">
         <div>
           <label htmlFor="edit-post-content" className="mb-1 block text-sm font-medium text-ink/80">
@@ -148,6 +205,98 @@ function EditPostModal({ open, onClose, initial, onSave, accounts }) {
             onChange={(e) => setContent(e.target.value)}
             className={`${inputClass} resize-none`}
           />
+        </div>
+
+        {/* Photo: current/pending preview + Gallery / Retake / Remove */}
+        <div>
+          <p id="edit-post-photo-label" className="mb-1 text-sm font-medium text-ink/80">
+            Photo
+          </p>
+          {photoError && (
+            <p role="alert" className="mb-2 rounded-xl bg-expense/10 px-3 py-2 text-xs text-expense">
+              {photoError}
+            </p>
+          )}
+          {previewSrc ? (
+            <div className="space-y-2">
+              <div className="relative overflow-hidden rounded-2xl border border-primary-light">
+                <img src={previewSrc} alt="Current or pending photo" className="max-h-64 w-full object-cover" />
+                {pendingFile && (
+                  <button
+                    type="button"
+                    aria-label="Clear pending photo"
+                    onClick={clearPendingPhoto}
+                    className="absolute right-2 top-2 flex h-9 w-9 items-center justify-center rounded-full bg-ink/60 text-white backdrop-blur transition hover:bg-ink/80"
+                  >
+                    <X size={18} />
+                  </button>
+                )}
+              </div>
+              <p className="text-xs text-ink/50">
+                {removeRequested
+                  ? 'Photo will be removed when you Save.'
+                  : pendingFile
+                    ? 'New photo selected — Save Changes to apply.'
+                    : 'Current photo — pick a new one below or remove it.'}
+              </p>
+            </div>
+          ) : (
+            <p className="text-sm text-ink/50">No photo — add one below.</p>
+          )}
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              className="flex-1"
+              onClick={() => galleryInputRef.current?.click()}
+            >
+              <ImagePlus size={16} />
+              Choose from Gallery
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              className="flex-1"
+              onClick={() => cameraInputRef.current?.click()}
+            >
+              <Camera size={16} />
+              Retake Photo
+            </Button>
+            {initial?.image_url && (
+              <Button
+                type="button"
+                variant="secondary"
+                className="flex-1"
+                onClick={() => {
+                  if (pendingPreview && pendingPreview.startsWith('blob:')) {
+                    URL.revokeObjectURL(pendingPreview)
+                  }
+                  setPendingFile(null)
+                  setPendingPreview('')
+                }}
+              >
+                <X size={16} />
+                Remove Photo
+              </Button>
+            )}
+            <input
+              ref={galleryInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              aria-label="Choose photo from gallery"
+              onChange={(e) => selectPhoto(e.target.files?.[0])}
+            />
+            <input
+              ref={cameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+              aria-label="Take a photo"
+              onChange={(e) => selectPhoto(e.target.files?.[0])}
+            />
+          </div>
         </div>
 
         <div>
@@ -253,7 +402,7 @@ function EditPostModal({ open, onClose, initial, onSave, accounts }) {
         )}
 
         <div className="flex gap-2 pt-1">
-          <Button type="button" variant="secondary" className="flex-1" onClick={onClose}>
+          <Button type="button" variant="secondary" className="flex-1" onClick={handleModalClose}>
             Cancel
           </Button>
           <Button type="submit" className="flex-1" disabled={!content.trim()}>
@@ -284,6 +433,15 @@ function MyPostRow({ post, onEdit, onDelete }) {
   return (
     <li className="px-4 py-3 transition hover:bg-primary-light/15">
       <div className="flex items-start gap-3">
+        {/* Compact thumbnail when the post carries a photo */}
+        {post.image_url && (
+          <img
+            src={post.image_url}
+            alt=""
+            loading="lazy"
+            className="h-12 w-12 shrink-0 rounded-xl object-cover"
+          />
+        )}
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
@@ -590,16 +748,24 @@ function EditAccountModal({ open, onClose, account, currentBalance, onSave }) {
 }
 
 export default function Profile() {
-  const { logout } = useAuth()
+  const { user, profile: userProfile, loading: authLoading, logout } = useAuth()
   const navigate = useNavigate()
-  const [posts, setPosts] = useState(getPosts)
-  const [groups, setGroups] = useState(getGroups)
+  const [posts, setPosts] = useState(null) // null = loading, [] = empty
   const [editOpen, setEditOpen] = useState(false)
-  const [name, setName] = useState(ME.full_name)
+  const [name, setName] = useState('')
   const [nameError, setNameError] = useState('')
-  const [displayName, setDisplayName] = useState(ME.full_name)
+  // Local name override set by the (demo) edit form; the header falls
+  // back to the live profile name, then the demo profile.
+  const [localName, setLocalName] = useState(null)
+  const displayName = localName ?? userProfile?.full_name ?? ME.full_name
   const [editingPost, setEditingPost] = useState(null)
   const [deletingPost, setDeletingPost] = useState(null)
+  const [postError, setPostError] = useState(null)
+  // TC-PR-03/04: edit confirm payload, in-flight state, top toast.
+  const [editDraft, setEditDraft] = useState(null)
+  const [savingPost, setSavingPost] = useState(false)
+  const [deletingBusy, setDeletingBusy] = useState(false)
+  const [toast, setToast] = useState(null)
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('all')
   const [sort, setSort] = useState('newest')
@@ -638,10 +804,30 @@ export default function Profile() {
     }
   }, [])
 
-  useEffect(() => subscribe(setPosts), [])
-  useEffect(() => subscribeGroups(setGroups), [])
+  // Live My Posts (Step 5): only the logged-in user's own posts.
+  // Also loads the user's real expenses for the edit modal's picker.
+  const [myExpenses, setMyExpenses] = useState([])
+  useEffect(() => {
+    if (authLoading || !user) return
+    let cancelled = false
+    getUserPosts(user.id).then(({ data, error }) => {
+      if (cancelled) return
+      if (error) setPostError(error)
+      else setPosts(data)
+    })
+    getRecentTransactionsForPost(user.id).then(({ data, error }) => {
+      if (cancelled || error) return
+      setMyExpenses(data)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [authLoading, user])
 
-  const memberSince = new Date(ME.created_at).toLocaleDateString('en-MY', {
+  // Use the real profile's name when available.
+  const effectiveProfile = userProfile ?? ME
+
+  const memberSince = new Date(effectiveProfile.created_at).toLocaleDateString('en-MY', {
     month: 'long',
     year: 'numeric',
   })
@@ -651,6 +837,7 @@ export default function Profile() {
     (total, a) => total + currentBalance(a, balances),
     0
   )
+  const myPostList = posts ?? []
   const stats = [
     { label: 'Total Balance', value: formatCurrency(totalBalance) },
     { label: 'Transactions', value: String(transactions.length) },
@@ -659,23 +846,15 @@ export default function Profile() {
       value: String(friendsData.filter((f) => f.status === 'accepted').length),
     },
     {
-      label: 'Groups',
-      value: String(
-        groups.filter((g) =>
-          g.members.some((m) => m.user_id === MY_ID && m.status !== 'invited')
-        ).length
-      ),
-    },
-    {
       label: 'Posts',
-      value: String(posts.filter((p) => p.author_id === MY_ID).length),
+      value: String(myPostList.length),
     },
   ]
 
   // My posts: search → filter → sort
   const mine = useMemo(() => {
     const query = search.trim().toLowerCase()
-    return myPosts()
+    return myPostList
       .filter((p) => !query || p.content.toLowerCase().includes(query))
       .filter((p) =>
         filter === 'all'
@@ -702,18 +881,94 @@ export default function Profile() {
       setNameError('Please enter your name.')
       return
     }
-    setDisplayName(name.trim())
+    setLocalName(name.trim())
     setNameError('')
     setEditOpen(false)
   }
 
-  function handleSavePost(data) {
-    updatePost(editingPost.id, data)
+  // Opening the edit form seeds it with the CURRENT displayed name —
+  // event-driven instead of an effect syncing to profile changes.
+  function openEditProfile() {
+    setName(displayName)
+    setNameError('')
+    setEditOpen(true)
+  }
+
+  // TC-PR-03: update in Supabase AND refresh the list before the
+  // loading spinner ends, so the edited post renders as loading finishes.
+  // The draft may carry a photo change: 'replace' (upload first),
+  // 'remove', or 'keep' (leave image_url untouched).
+  async function handleSavePost() {
+    setSavingPost(true)
+    setPostError(null)
+
+    let imageUrl = undefined
+    let uploadedPath = null
+    if (editDraft.photoAction === 'replace' && editDraft.photoFile) {
+      const { data, error: uploadError } = await uploadPostImage(user.id, editDraft.photoFile)
+      // Abort on ANY failure or malformed result — never drop the photo
+      // silently.
+      if (uploadError || !data?.publicUrl) {
+        if (data?.path) await deletePostImage(data.path)
+        setSavingPost(false)
+        setPostError(uploadError ?? { message: 'Photo upload failed — please try again.' })
+        setEditDraft(null) // close the confirm dialog, keep the edit modal
+        return
+      }
+      imageUrl = data.publicUrl
+      uploadedPath = data.path
+    } else if (editDraft.photoAction === 'remove') {
+      imageUrl = null
+    }
+
+    const { error } = await updatePostInDb(editingPost.id, user.id, {
+      content: editDraft.content,
+      transactionId: editDraft.transactionId,
+      hideAmount: editDraft.hideAmount,
+      imageUrl,
+    })
+    if (!error) {
+      // Clean up the replaced/removed old file best-effort
+      if (imageUrl !== undefined && editingPost.image_url) {
+        const oldPath = extractStoragePathFromUrl(editingPost.image_url)
+        if (oldPath) await deletePostImage(oldPath)
+      }
+      const { data: fresh } = await getUserPosts(user.id)
+      if (fresh) setPosts(fresh)
+    }
+    setSavingPost(false)
+    if (error) {
+      if (uploadedPath) await deletePostImage(uploadedPath) // no orphans
+      setPostError(error)
+      setEditDraft(null) // close the confirm dialog, keep the edit modal
+      return
+    }
+    setEditDraft(null)
     setEditingPost(null)
+    setToast({ message: 'Post updated', tone: 'success' })
+  }
+
+  // TC-PR-04: delete in Supabase AND refresh before loading ends.
+  async function handleDeletePost() {
+    setDeletingBusy(true)
+    setPostError(null)
+    const { error } = await deletePostInDb(deletingPost, user.id)
+    if (!error) {
+      const { data: fresh } = await getUserPosts(user.id)
+      if (fresh) setPosts(fresh)
+    }
+    setDeletingBusy(false)
+    setDeletingPost(null)
+    if (error) {
+      setPostError(error)
+      return
+    }
+    setToast({ message: 'Post deleted', tone: 'success' })
   }
 
   return (
     <MainLayout title="Profile">
+      {toast && <Toast message={toast.message} tone={toast.tone} onClose={() => setToast(null)} />}
       <div className="mx-auto max-w-2xl space-y-6">
         {/* A. Header hero */}
         <section
@@ -729,7 +984,7 @@ export default function Profile() {
                 Member since {memberSince}
               </p>
             </div>
-            <Button variant="secondary" size="sm" onClick={() => setEditOpen(true)}>
+            <Button variant="secondary" size="sm" onClick={openEditProfile}>
               <Pencil size={14} />
               Edit Profile
             </Button>
@@ -862,9 +1117,15 @@ export default function Profile() {
               id="myposts-heading"
               className="text-xs font-semibold uppercase tracking-wide text-ink/60"
             >
-              My Posts ({mine.length})
+              My Posts {posts !== null && `(${mine.length})`}
             </h2>
           </div>
+
+          {postError && (
+            <p role="alert" className="border-b border-expense/20 bg-expense/5 px-4 py-2 text-sm text-expense">
+              {postError.message}
+            </p>
+          )}
 
           {/* Search + filter chips + sort */}
           <div className="space-y-2 border-b border-primary-light/40 px-4 py-3">
@@ -913,7 +1174,11 @@ export default function Profile() {
           </div>
 
           {/* Paginated compact rows */}
-          {visible.length === 0 ? (
+          {posts === null ? (
+            <p className="px-4 py-8 text-center text-sm text-ink/50" aria-live="polite">
+              Loading your posts…
+            </p>
+          ) : visible.length === 0 ? (
             <p className="px-4 py-8 text-center text-sm text-ink/50">
               {search || filter !== 'all'
                 ? 'No posts match your search or filter.'
@@ -1007,10 +1272,26 @@ export default function Profile() {
             open
             onClose={() => setEditingPost(null)}
             initial={editingPost}
-            accounts={accounts}
-            onSave={handleSavePost}
+            onRequestConfirm={setEditDraft}
+            transactions={myExpenses}
           />
         )}
+
+        {/* TC-PR-03: confirm the edit (green, positive); loading covers
+            update + refresh */}
+        <ConfirmDialog
+          open={!!editDraft}
+          variant="positive"
+          title="Save changes to this post?"
+          message="Your edited post will replace the current version."
+          confirmLabel="Save Changes"
+          onConfirm={handleSavePost}
+          onClose={() => {
+            if (!savingPost) setEditDraft(null)
+          }}
+          loading={savingPost}
+        />
+
 
         {/* Edit account modal (opening balance — the honest seed) */}
         {editingAccount && (
@@ -1077,11 +1358,11 @@ export default function Profile() {
           title="Delete this post?"
           message="Your post — together with its likes and comments — will be removed permanently. This cannot be undone."
           confirmLabel="Delete Post"
-          onConfirm={() => {
-            deletePost(deletingPost)
-            setDeletingPost(null)
+          onConfirm={handleDeletePost}
+          onClose={() => {
+            if (!deletingBusy) setDeletingPost(null)
           }}
-          onClose={() => setDeletingPost(null)}
+          loading={deletingBusy}
         />
       </div>
     </MainLayout>

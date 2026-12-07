@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { AlertTriangle } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react'
 import Button from './Button'
 
 /**
@@ -7,6 +7,14 @@ import Button from './Button'
  * a friend, deleting a transaction, leaving a group...). Explains the
  * consequence in plain language before the action runs, so a stray tap
  * while scrolling can't silently destroy data.
+ *
+ * Props:
+ * - `variant` (optional, default 'danger'): 'danger' keeps the classic red
+ *   destructive style; 'positive' uses the green accent for constructive
+ *   confirmations (sending/accepting requests, publishing posts).
+ * - `loading` (optional, default false): while the backend action runs, the
+ *   confirm button shows a spinner and both buttons + backdrop/Escape close
+ *   are disabled, preventing double submits or accidental dismissal.
  */
 export default function ConfirmDialog({
   open,
@@ -16,29 +24,39 @@ export default function ConfirmDialog({
   cancelLabel = 'Cancel',
   onConfirm,
   onClose,
+  loading = false,
+  variant = 'danger',
 }) {
   useEffect(() => {
-    if (!open) return
+    if (!open || loading) return
     function handleEscape(e) {
       if (e.key === 'Escape') onClose?.()
     }
     document.addEventListener('keydown', handleEscape)
     return () => document.removeEventListener('keydown', handleEscape)
-  }, [open, onClose])
+  }, [open, loading, onClose])
 
   if (!open) return null
+
+  const positive = variant === 'positive'
+  const iconClass = positive ? 'bg-income/10 text-income' : 'bg-expense/10 text-expense'
 
   return (
     <div
       role="alertdialog"
       aria-modal="true"
       aria-label={title}
-      // Close only when the press STARTS on the backdrop (see Modal.jsx)
+      // Close only when the press STARTS on the backdrop (see Modal.jsx);
+      // never while loading.
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) e.currentTarget.dataset.press = '1'
+        if (e.target === e.currentTarget && !loading) e.currentTarget.dataset.press = '1'
       }}
       onClick={(e) => {
-        if (e.target === e.currentTarget && e.currentTarget.dataset.press === '1') {
+        if (
+          e.target === e.currentTarget &&
+          e.currentTarget.dataset.press === '1' &&
+          !loading
+        ) {
           onClose?.()
         }
         delete e.currentTarget.dataset.press
@@ -50,8 +68,10 @@ export default function ConfirmDialog({
         className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-[0_24px_48px_rgba(17,17,17,0.2)]"
       >
         <div className="flex items-start gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-expense/10 text-expense">
-            <AlertTriangle size={20} />
+          <span
+            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${iconClass}`}
+          >
+            {positive ? <CheckCircle2 size={20} /> : <AlertTriangle size={20} />}
           </span>
           <div>
             <h2 className="text-base font-semibold text-ink">{title}</h2>
@@ -60,12 +80,18 @@ export default function ConfirmDialog({
         </div>
 
         <div className="mt-5 flex gap-2">
-          <Button variant="secondary" className="flex-1" onClick={onClose}>
+          <Button variant="secondary" className="flex-1" onClick={onClose} disabled={loading}>
             {cancelLabel}
           </Button>
-          <Button variant="danger" className="flex-1" onClick={onConfirm}>
-            {confirmLabel}
-          </Button>
+          {positive ? (
+            <Button className="flex-1 !bg-income hover:!bg-income/90" onClick={onConfirm} disabled={loading}>
+              {loading ? <Loader2 size={18} className="animate-spin" /> : confirmLabel}
+            </Button>
+          ) : (
+            <Button variant="danger" className="flex-1" onClick={onConfirm} disabled={loading}>
+              {loading ? <Loader2 size={18} className="animate-spin" /> : confirmLabel}
+            </Button>
+          )}
         </div>
       </div>
     </div>
