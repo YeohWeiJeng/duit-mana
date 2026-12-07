@@ -14,6 +14,7 @@ import {
   validateTransaction,
   getCategories,
   addCategory,
+  resolveTax,
 } from '../../services/expenseService'
 import {
   addTransactionPhoto,
@@ -73,6 +74,11 @@ function formFrom(initial) {
     description: initial?.description ?? '',
     date,
     merchant: initial?.merchant ?? '',
+    // Tax: expenses only. `tax_mode` picks the input style — 'pct' types a
+    // rate (16 = 16%), 'rm' types the exact RM tax. Defaults empty = no tax.
+    tax_mode: initial?.tax_rate_pct != null || !initial?.tax_amount ? 'pct' : 'rm',
+    tax_rate_pct: initial?.tax_rate_pct ?? '',
+    tax_amount: initial?.tax_amount ?? '',
     items: (initial?.items ?? []).map((i) => ({
       name: i.name ?? '',
       price: i.price ?? '',
@@ -253,6 +259,16 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
     form.amount !== '' &&
     Math.abs(Number(form.amount) - itemsSum) < 0.005
 
+  // Tax resolution mirrors resolveTax in expenseService so the live
+  // preview shows exactly what will be saved.
+  const taxInfo =
+    form.transaction_type === 'expense' ? resolveTax(form) : { taxRate: null, taxAmount: null }
+  const hasTax = taxInfo.taxAmount != null
+  const subtotal = Number(form.amount) || 0
+  const finalTotal = hasTax
+    ? Math.round((subtotal + taxInfo.taxAmount) * 100) / 100
+    : subtotal
+
   async function handleSubmit(e) {
     e.preventDefault()
     setError('')
@@ -380,6 +396,83 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
             </div>
           )}
         </div>
+
+        {/* Tax — expenses only. Empty by default = no tax. The user types
+            either a rate (%) or an exact RM amount and the final total is
+            computed live; the saved amount becomes subtotal + tax. */}
+        {form.transaction_type === 'expense' && (
+          <div>
+            <div className="mb-1 flex items-center justify-between">
+              <label htmlFor="tx-tax" className="text-sm font-medium text-ink/80">
+                Tax <span className="font-normal text-ink/50">(optional)</span>
+              </label>
+              {/* % / RM toggle — defaults to % mode */}
+              <div className="flex rounded-lg bg-primary-light/25 p-0.5 text-xs font-semibold">
+                {[
+                  { value: 'pct', label: '%' },
+                  { value: 'rm', label: 'RM' },
+                ].map((mode) => (
+                  <button
+                    key={mode.value}
+                    type="button"
+                    aria-label={`Tax input mode: ${mode.label}`}
+                    aria-pressed={form.tax_mode === mode.value}
+                    onClick={() => {
+                      // Clear the other mode's value on switch
+                      setForm((f) => ({
+                        ...f,
+                        tax_mode: mode.value,
+                        tax_rate_pct: mode.value === 'pct' ? f.tax_rate_pct : '',
+                        tax_amount: mode.value === 'rm' ? f.tax_amount : '',
+                      }))
+                    }}
+                    className={`rounded-md px-2.5 py-1 transition ${
+                      form.tax_mode === mode.value
+                        ? 'bg-white text-ink shadow-sm'
+                        : 'text-ink/50 hover:text-ink'
+                    }`}
+                  >
+                    {mode.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {form.tax_mode === 'pct' ? (
+              <input
+                id="tx-tax"
+                type="number"
+                min="0"
+                max="100"
+                step="0.01"
+                value={form.tax_rate_pct}
+                onChange={(e) => setField('tax_rate_pct', e.target.value)}
+                placeholder="e.g. 16 for 16% SST"
+                className={inputClass}
+              />
+            ) : (
+              <input
+                id="tx-tax"
+                type="number"
+                min="0"
+                step="0.01"
+                value={form.tax_amount}
+                onChange={(e) => setField('tax_amount', e.target.value)}
+                placeholder="Tax amount in RM"
+                className={inputClass}
+              />
+            )}
+            {hasTax && (
+              <p className="mt-1 text-xs text-ink/50" aria-label="Final total with tax">
+                Subtotal RM {subtotal.toFixed(2)} + tax RM{' '}
+                {taxInfo.taxAmount.toFixed(2)}
+                {taxInfo.taxRate != null && ` (${taxInfo.taxRate}%)`} ={' '}
+                <span className="font-semibold text-ink/70">
+                  RM {finalTotal.toFixed(2)} final
+                </span>
+              </p>
+            )}
+          </div>
+        )}
 
         {/* Category — expenses and income only */}
         {form.transaction_type !== 'transfer' && (

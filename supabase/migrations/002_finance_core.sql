@@ -124,6 +124,11 @@ create table if not exists public.transactions (
   description text,
   merchant text,
   items jsonb not null default '[]'::jsonb,
+  -- Optional tax on expenses: `tax_rate_pct` is what the user typed
+  -- (16 = 16%); `tax_amount` is the resolved RM tax included in
+  -- `amount` (pre-tax subtotal = amount - tax_amount). NULL = no tax.
+  tax_rate_pct numeric(5, 2),
+  tax_amount numeric(12, 2) check (tax_amount is null or tax_amount >= 0),
   transaction_date timestamptz not null default now (),
   receipt_url text,                   -- Supabase Storage path, never inline blobs
   status text not null default 'active'
@@ -154,6 +159,10 @@ comment on column public.transactions.merchant is
   'The shop/merchant paid (e.g. "Restoran Nasi Kandar Pulau"); powers merchant-based spending history';
 comment on column public.transactions.items is
   'Purchased line items (from receipt OCR or manual entry): [{"name": "...", "price": 0.00}]';
+comment on column public.transactions.tax_rate_pct is
+  'Optional tax rate in percent the user entered (16 = 16%). NULL = no tax.';
+comment on column public.transactions.tax_amount is
+  'Optional resolved tax amount in RM included in `amount`. NULL = no tax.';
 
 create index if not exists transactions_user_date_idx
   on public.transactions (user_id, transaction_date desc);

@@ -19,6 +19,7 @@ export async function getTransactions(filters = {}) {
     .select(
       `id, transaction_type, amount, title, description, items, transaction_date,
        merchant, receipt_url, status, category_id, account_id, to_account_id,
+       tax_rate_pct, tax_amount,
        categories ( id, name, icon ),
        account:accounts!transactions_account_id_fkey ( id, name, account_type ),
        to_account:accounts!transactions_to_account_id_fkey ( id, name )`
@@ -118,10 +119,22 @@ export async function renameCategory(categoryId, name) {
  * transfers have a different destination account and no category;
  * expense/income have a category and no destination.
  */
-export function validateTransaction({ transaction_type, amount, category_id, account_id, to_account_id, title }) {
+export function validateTransaction({ transaction_type, amount, category_id, account_id, to_account_id, title, tax_mode, tax_rate_pct, tax_amount }) {
   const value = Number(amount)
   if (!amount || Number.isNaN(value) || value <= 0) {
     return 'Please enter a valid amount.'
+  }
+  if (transaction_type === 'expense' && tax_mode === 'pct' && tax_rate_pct !== '' && tax_rate_pct != null) {
+    const rate = Number(tax_rate_pct)
+    if (Number.isNaN(rate) || rate <= 0 || rate > 100) {
+      return 'Please enter a valid tax rate (0–100%).'
+    }
+  }
+  if (transaction_type === 'expense' && tax_mode === 'rm' && tax_amount !== '' && tax_amount != null) {
+    const tax = Number(tax_amount)
+    if (Number.isNaN(tax) || tax < 0) {
+      return 'Please enter a valid tax amount.'
+    }
   }
   if (!(title ?? '').trim()) {
     return 'Please enter a title.'
@@ -138,14 +151,44 @@ export function validateTransaction({ transaction_type, amount, category_id, acc
   return null
 }
 
+/** Resolves the form's tax input into { taxRate, taxAmount } (nulls when
+    none/invalid). Expenses only — income and transfers never carry tax. */
+export function resolveTax(form) {
+  if (form.transaction_type !== 'expense') return { taxRate: null, taxAmount: null }
+  if (form.tax_mode === 'pct') {
+    const rate = Number(form.tax_rate_pct)
+    const subtotal = Number(form.amount)
+    if (!form.tax_rate_pct || Number.isNaN(rate) || rate <= 0 || Number.isNaN(subtotal)) {
+      return { taxRate: null, taxAmount: null }
+    }
+    return {
+      taxRate: rate,
+      taxAmount: Math.round(subtotal * (rate / 100) * 100) / 100,
+    }
+  }
+  const tax = Number(form.tax_amount)
+  if (!form.tax_amount || Number.isNaN(tax) || tax <= 0) {
+    return { taxRate: null, taxAmount: null }
+  }
+  return { taxRate: null, taxAmount: Math.round(tax * 100) / 100 }
+}
+
 /** Shapes a form state object into a DB-ready row. Transfers never carry
     a category, destination-less fields, merchant, receipt or items.
-    `title` is required; `description` is the optional user comment. */
+    `title` is required; `description` is the optional user comment.
+    On expenses with tax, `amount` becomes the FINAL amount (subtotal +
+    tax) so account balances and dashboard totals reflect what was paid;
+    the pre-tax subtotal is recoverable as amount - tax_amount. */
 export function toTransactionRow(form) {
   const isTransfer = form.transaction_type === 'transfer'
+  const { taxRate, taxAmount } = resolveTax(form)
+  const subtotal = Number(form.amount) || 0
+  const finalAmount = taxAmount != null ? subtotal + taxAmount : subtotal
   return {
     transaction_type: form.transaction_type,
-    amount: Number(form.amount).toFixed(2),
+    amount: finalAmount.toFixed(2),
+    tax_rate_pct: taxRate,
+    tax_amount: taxAmount,
     category_id: isTransfer ? null : Number(form.category_id),
     account_id: form.account_id,
     to_account_id: isTransfer ? form.to_account_id : null,

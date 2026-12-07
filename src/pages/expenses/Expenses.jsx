@@ -138,6 +138,11 @@ function TransactionRow({ tx, onEdit, onDelete, photoCount = 0 }) {
               {isIncome ? '+' : isTransfer ? '' : '−'}
               {formatCurrency(Number(tx.amount))}
             </p>
+            {Number(tx.tax_amount) > 0 && (
+              <p className="text-xs text-ink/40">
+                incl. RM {Number(tx.tax_amount).toFixed(2)} tax
+              </p>
+            )}
             <p className="text-xs text-ink/40">{time}</p>
           </div>
           {/* Mobile actions: always visible, compact */}
