@@ -26,6 +26,8 @@ import { AlertTriangle } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
 import Dropdown from '../../components/common/Dropdown'
 import Button from '../../components/common/Button'
+import AddTransactionModal from '../../components/common/AddTransactionModal'
+import { useFab } from '../../components/common/FabContext'
 import {
   getTransactions,
 } from '../../services/analyticsService'
@@ -152,6 +154,23 @@ export default function Analytics() {
   const [transactions, setTransactions] = useState([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
+  // Mobile FAB: same Add Transaction modal the Expenses page uses.
+  const fab = useFab()
+  const [fabOpen, setFabOpen] = useState(false)
+
+  useEffect(() => {
+    fab?.setAction({
+      label: 'Add Transaction',
+      content: (
+        <AddTransactionModal
+          onClose={() => setFabOpen(false)}
+          onSaved={fetchAll}
+        />
+      ),
+    })
+    return () => fab?.setAction(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- register once
+  }, [])
 
   const years = useMemo(() => availableYears(transactions), [transactions])
   const [year, setYear] = useState(null)
@@ -481,6 +500,13 @@ export default function Analytics() {
           </>
         )}
       </div>
+
+      {/* Mobile FAB target modal (Sidebar clones it with open/onClose) */}
+      <AddTransactionModal
+        open={fabOpen}
+        onClose={() => setFabOpen(false)}
+        onSaved={fetchAll}
+      />
     </MainLayout>
   )
 }

@@ -31,6 +31,8 @@ import {
   X,
 } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
+import AddTransactionModal from '../../components/common/AddTransactionModal'
+import { useFab } from '../../components/common/FabContext'
 
 /** Current time as a datetime-local input value in the browser's
     timezone (toISOString alone would give UTC — hours off for +08:00). */
@@ -658,7 +660,7 @@ function MyPostRow({ post, onEdit, onDelete }) {
 
       {/* Expanded: full gallery + transaction card + feed link */}
       {expanded && (
-        <div className="mt-3 ml-0 sm:ml-[60px]">
+        <div className="mt-3 ml-0 m:ml-15">
           {paths.length > 1 ? (
             <div className="grid grid-cols-2 gap-2" aria-label={`Photos from post from ${date}`}>
               {paths.map((pathOrUrl, i) => (
@@ -1482,6 +1484,9 @@ export default function Profile() {
     refreshProfile,
   } = useAuth()
   const navigate = useNavigate()
+  // Mobile FAB: same Add Transaction modal as Dashboard/Expenses.
+  const fab = useFab()
+  const [fabOpen, setFabOpen] = useState(false)
   const [posts, setPosts] = useState(null) // null = loading, [] = empty
   const [editOpen, setEditOpen] = useState(false)
   const [name, setName] = useState('')
@@ -1616,6 +1621,22 @@ export default function Profile() {
       cancelled = true
     }
   }, [authLoading, user])
+
+  // Register the Add Transaction modal as this page's mobile FAB action;
+  // a successful save refreshes the account balances on the page.
+  useEffect(() => {
+    fab?.setAction({
+      label: 'Add Transaction',
+      content: (
+        <AddTransactionModal
+          onClose={() => setFabOpen(false)}
+          onSaved={reloadAccounts}
+        />
+      ),
+    })
+    return () => fab?.setAction(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- register once
+  }, [])
 
   // Use the real profile's name when available.
   const effectiveProfile = userProfile ?? ME
@@ -2287,6 +2308,13 @@ export default function Profile() {
             if (!deletingBusy) setDeletingPost(null)
           }}
           loading={deletingBusy}
+        />
+
+        {/* Mobile FAB target modal (Sidebar clones it with open/onClose) */}
+        <AddTransactionModal
+          open={fabOpen}
+          onClose={() => setFabOpen(false)}
+          onSaved={reloadAccounts}
         />
       </div>
     </MainLayout>
