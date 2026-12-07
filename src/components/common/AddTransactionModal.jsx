@@ -24,6 +24,13 @@ import {
 import { supabase } from '../../lib/supabaseClient'
 import { useAuth } from '../../contexts/AuthContext'
 import { getPreferences } from '../../services/profileService'
+import SuggestionInput from './SuggestionInput'
+import {
+  suggestTitles,
+  suggestMerchants,
+  suggestItems,
+  clearSuggestionHistory,
+} from '../../services/suggestionService'
 
 const inputClass =
   'w-full rounded-xl border border-primary-light bg-white px-4 py-2.5 text-sm text-ink placeholder-ink/40 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20'
@@ -287,6 +294,7 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
       handleClose()
       setForm(formFrom(null))
       setSeedKey(null)
+      clearSuggestionHistory() // suggestions include the just-saved tx
       onSaved?.(saved)
     } catch (err) {
       setError(err.message ?? 'Could not save the transaction.')
@@ -502,16 +510,18 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
           </div>
         )}
 
-        {/* Title — required short label */}
+        {/* Title — required short label, with frequency-ranked
+            suggestions from the user's past transaction titles */}
         <div>
           <label htmlFor="tx-title" className="mb-1 block text-sm font-medium text-ink/80">
             Title
           </label>
-          <input
+          <SuggestionInput
             id="tx-title"
-            type="text"
+            ariaLabel="Title"
             value={form.title}
-            onChange={(e) => setField('title', e.target.value)}
+            onChange={(v) => setField('title', v)}
+            fetchSuggestions={suggestTitles}
             placeholder={
               form.transaction_type === 'income'
                 ? 'e.g. Monthly allowance'
@@ -519,7 +529,6 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
                   ? 'e.g. Top up eWallet'
                   : 'e.g. Lunch at mamak'
             }
-            className={inputClass}
           />
         </div>
 
@@ -576,19 +585,30 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
               <ul className="space-y-2">
                 {form.items.map((item, idx) => (
                   <li key={idx} className="flex items-center gap-2">
-                    <input
-                      type="text"
+                    <SuggestionInput
+                      id={`tx-item-name-${idx}`}
+                      ariaLabel={`Item ${idx + 1} name`}
                       value={item.name}
-                      aria-label={`Item ${idx + 1} name`}
-                      placeholder="Item name"
-                      onChange={(e) =>
+                      onChange={(v) =>
                         setForm((f) => {
                           const items = [...f.items]
-                          items[idx] = { ...items[idx], name: e.target.value }
+                          items[idx] = { ...items[idx], name: v }
                           return { ...f, items }
                         })
                       }
-                      className={`${inputClass} w-auto! min-w-0 flex-1`}
+                      // Picking a past item also fills its usual price
+                      onPick={(entry) => {
+                        if (entry.price != null) {
+                          setForm((f) => {
+                            const items = [...f.items]
+                            items[idx] = { ...items[idx], price: entry.price.toFixed(2) }
+                            return { ...f, items }
+                          })
+                        }
+                      }}
+                      fetchSuggestions={suggestItems}
+                      placeholder="Item name"
+                      inputClassName={`${inputClass} w-auto! min-w-0 flex-1`}
                     />
                     <input
                       type="number"
@@ -647,13 +667,13 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
               <label htmlFor="tx-merchant" className="mb-1 block text-sm font-medium text-ink/80">
                 Merchant (optional)
               </label>
-              <input
+              <SuggestionInput
                 id="tx-merchant"
-                type="text"
+                ariaLabel="Merchant"
                 value={form.merchant}
-                onChange={(e) => setField('merchant', e.target.value)}
+                onChange={(v) => setField('merchant', v)}
+                fetchSuggestions={suggestMerchants}
                 placeholder="Where you spent, e.g. KK Mart"
-                className={inputClass}
               />
             </div>
           )}
