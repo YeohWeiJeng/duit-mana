@@ -44,6 +44,10 @@ vi.mock('../services/analyticsService', () => ({
   getAccountsWithBalances: vi.fn(async () => []),
 }))
 
+vi.mock('../hooks/useAuth', () => ({
+  useAuth: vi.fn(() => ({ profile: null })),
+}))
+
 import { AuthProvider } from '../contexts/AuthContext'
 import Analytics from '../pages/analytics/Analytics'
 
@@ -162,6 +166,173 @@ describe('Analytics page', () => {
     expect(
       screen.getAllByText(new RegExp(`the whole of ${THIS_YEAR}`)).length
     ).toBeGreaterThan(0)
+  })
+
+  it('turns All Time off when a year or month is picked afterwards', async () => {
+    const user = userEvent.setup()
+    render(withProviders(<Analytics />))
+    await screen.findAllByText(new RegExp(`the whole of ${THIS_YEAR}`))
+
+    // All Time on, then picking last year must narrow the period again
+    await user.click(screen.getByRole('button', { name: 'All Time' }))
+    expect(screen.getByRole('button', { name: 'All Time' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+
+    await user.click(screen.getByLabelText('Select year'))
+    const yearList = screen.getByRole('listbox', { name: 'Select year' })
+    const lastYear = String(THIS_YEAR - 1)
+    await user.click(within(yearList).getByRole('option', { name: lastYear }))
+
+    expect(
+      screen.getAllByText(
+        (_, el) => el?.textContent === `Showing: the whole of ${lastYear}`
+      ).length
+    ).toBeGreaterThan(0)
+    expect(screen.getByRole('button', { name: 'All Time' })).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    )
+
+    // Same for picking a month while All Time is on
+    await user.click(screen.getByRole('button', { name: 'All Time' }))
+    await user.click(screen.getByLabelText('Select month'))
+    const monthList = screen.getByRole('listbox', { name: 'Select month' })
+    await user.click(within(monthList).getByRole('option', { name: 'March' }))
+    expect(screen.getByRole('button', { name: 'All Time' })).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    )
+    expect(
+      screen.queryAllByText((_, el) => el?.textContent === 'Showing: All time')
+        .length
+    ).toBe(0)
+  })
+
+  it('shows Net Saved and Savings Rate KPI tiles for the period', async () => {
+    render(withProviders(<Analytics />))
+    await screen.findAllByText(new RegExp(`the whole of ${THIS_YEAR}`))
+
+    // Default period = whole of this year: income 800, expenses 12.5 + 45 = 57.5
+    expect(screen.getAllByText('Income').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Expenses').length).toBeGreaterThan(0)
+    expect(screen.getByText('Net Saved')).toBeInTheDocument()
+    expect(screen.getByText('Savings Rate')).toBeInTheDocument()
+    expect(screen.getAllByText('RM 742.50').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('92.8%').length).toBeGreaterThan(0)
+  })
+
+  it('shows a negative Net Saved in the KPI strip when expenses exceed income', async () => {
+    const { getTransactions } = await import('../services/analyticsService')
+    getTransactions.mockResolvedValueOnce([
+      tx(1, 'expense', 300, 'Food & Drinks', 'Cash'),
+      tx(2, 'income', 100, 'Allowance', 'Maybank'),
+    ])
+
+    render(withProviders(<Analytics />))
+    await screen.findAllByText(new RegExp(`the whole of ${THIS_YEAR}`))
+
+    expect(screen.getByText('Net Saved')).toBeInTheDocument()
+    const netSavedValue = screen.getByText('-RM 200.00')
+    expect(netSavedValue).toHaveClass('text-expense')
+  })
+
+  it('lists Top Merchants sorted highest-to-lowest with visit counts', async () => {
+    const { getTransactions } = await import('../services/analyticsService')
+    const mk = (daysAgo, type, amount, merchant, extra = {}) => ({
+      ...tx(daysAgo, type, amount),
+      merchant,
+      title: extra.title ?? null,
+      description: extra.description ?? null,
+    })
+    getTransactions.mockResolvedValueOnce([
+      mk(1, 'expense', 20, '7-Eleven'),
+      mk(2, 'expense', 50, 'Tesco'),
+      mk(3, 'expense', 30, 'Tesco'),
+      mk(4, 'expense', 10, null, { title: 'Topup' }),
+      mk(5, 'income', 900, null, { title: 'Salary' }),
+    ])
+
+    render(withProviders(<Analytics />))
+    await screen.findAllByText(new RegExp(`the whole of ${THIS_YEAR}`))
+
+    expect(screen.getByText('Top Merchants')).toBeInTheDocument()
+    // Tesco = 2 visits, RM 80 — ranked above 7-Eleven (RM 20) and the
+    // merchant-less expense that falls back to its title
+    expect(screen.getByText('RM 80.00')).toBeInTheDocument()
+    expect(screen.getByText(/Tesco/)).toBeInTheDocument()
+    expect(screen.getByText(/2 visits/)).toBeInTheDocument()
+    expect(screen.getByText(/7-Eleven/)).toBeInTheDocument()
+    expect(screen.getAllByText(/1 visit/).length).toBe(2)
+    expect(screen.getByText(/Topup/)).toBeInTheDocument()
+  })
+
+  it('sorts Spending by Account highest-to-lowest with percentage shares', async () => {
+    const { getTransactions } = await import('../services/analyticsService')
+    getTransactions.mockResolvedValueOnce([
+      tx(1, 'expense', 30, 'Food', 'Maybank'),
+      tx(2, 'expense', 60, 'Food', 'Maybank'),
+      tx(3, 'expense', 10, 'Food', 'Cash'),
+    ])
+
+    render(withProviders(<Analytics />))
+    await screen.findAllByText(new RegExp(`the whole of ${THIS_YEAR}`))
+
+    const rows = screen
+      .getByText('Spending by Account')
+      .closest('section')
+      .querySelectorAll('li')
+    expect(rows).toHaveLength(2)
+    // Maybank (RM 90, 90%) must come before Cash (RM 10, 10%)
+    expect(rows[0]).toHaveTextContent('Maybank')
+    expect(rows[0]).toHaveTextContent('RM 90.00')
+    expect(rows[0]).toHaveTextContent('90%')
+    expect(rows[1]).toHaveTextContent('Cash')
+    expect(rows[1]).toHaveTextContent('RM 10.00')
+    expect(rows[1]).toHaveTextContent('10%')
+  })
+
+  it('shows a Monthly Budget tile when a budget exists and a month is picked', async () => {
+    const user = userEvent.setup()
+    const { useAuth } = await import('../hooks/useAuth')
+    useAuth.mockReturnValue({
+      profile: { preferences: { monthly_budget: 100 } },
+    })
+
+    render(withProviders(<Analytics />))
+    await screen.findAllByText(new RegExp(`the whole of ${THIS_YEAR}`))
+
+    // No budget tile for a whole-year view
+    expect(screen.queryByText('Monthly Budget')).not.toBeInTheDocument()
+
+    // Pick March: the fixture expenses sit in the current month, so the
+    // March view has no spending → the full budget remains
+    await user.click(screen.getByLabelText('Select month'))
+    const monthList = screen.getByRole('listbox', { name: 'Select month' })
+    await user.click(within(monthList).getByRole('option', { name: 'March' }))
+
+    expect(screen.getByText('Monthly Budget')).toBeInTheDocument()
+    expect(screen.getByText(/RM 100\.00 left/)).toBeInTheDocument()
+    expect(screen.getByText(/of RM 100\.00/)).toBeInTheDocument()
+  })
+
+  it('masks RM totals as RM •••• in discreet mode until revealed', async () => {
+    const user = userEvent.setup()
+    const { useAuth } = await import('../hooks/useAuth')
+    useAuth.mockReturnValue({
+      profile: { preferences: { discreet_mode: true } },
+    })
+
+    render(withProviders(<Analytics />))
+    await screen.findAllByText(new RegExp(`the whole of ${THIS_YEAR}`))
+
+    expect(screen.getAllByText('RM ••••').length).toBeGreaterThan(0)
+    expect(screen.queryByText('RM 800.00')).not.toBeInTheDocument()
+
+    // Reveal toggle unmasks the amounts
+    await user.click(screen.getByLabelText('Reveal amounts'))
+    expect(screen.getAllByText('RM 800.00').length).toBeGreaterThan(0)
   })
 
   it('shows an error banner with retry when loading fails', async () => {
