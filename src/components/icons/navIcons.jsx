@@ -154,3 +154,22 @@ export function ProfileIcon({ size, className }) {
     </Svg>
   )
 }
+
+/* Captures — notification bell with a coin inside: auto-captured
+   payment notifications awaiting review. Pink alert dot. */
+export function CapturesIcon({ size, className }) {
+  return (
+    <Svg size={size} className={className}>
+      <path
+        d="M12 3.4a5.4 5.4 0 0 1 5.4 5.4v3l1.3 2.3a.8.8 0 0 1-.7 1.2H6a.8.8 0 0 1-.7-1.2l1.3-2.3v-3A5.4 5.4 0 0 1 12 3.4Z"
+        fill="currentColor"
+      />
+      <circle cx="12" cy="9.2" r="2" fill="#A6DEF7" />
+      <path
+        d="M10.4 15.6h3.2c0 1-.7 1.7-1.6 1.7s-1.6-.7-1.6-1.7Z"
+        fill="#A6DEF7"
+      />
+      <circle cx="16.6" cy="4.6" r="1.7" fill="#F62088" />
+    </Svg>
+  )
+}

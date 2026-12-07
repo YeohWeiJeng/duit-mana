@@ -32,5 +32,8 @@ dist-ssr
 planning/
 TESTING_GUIDE.md
 
+# Notification listener feasibility test — isolated from the main app
+NotificationTesting/
+
 # Supabase CLI link state
 supabase/.temp
