@@ -25,6 +25,7 @@ const PENDING = [
     amount: '5.35',
     counterparty: 'CHAN DELIGHT RECIPE',
     note: null,
+    dedup_key: 'tng|DuitNow Payment|53|1796674196342|companion-app',
     captured_at: new Date(Date.now() - 5 * 60000).toISOString(),
   },
   {
@@ -34,6 +35,7 @@ const PENDING = [
     amount: '0.01',
     counterparty: 'YEOH WEI JENG',
     note: '圣诞礼物',
+    dedup_key: 'tng|Ka-ching! Incoming Money.|40|1796674136000|companion-app',
     captured_at: new Date(Date.now() - 60 * 60000).toISOString(),
   },
 ]
@@ -153,10 +155,13 @@ describe('Captures page', () => {
     // The standard modal, prefilled from the capture
     const dialog = await screen.findByRole('dialog', { name: 'Add Transaction' })
     expect(screen.getByLabelText('Amount (RM)')).toHaveValue(5.35)
-    // Both title and merchant are prefilled with the counterparty
+    // Title carries the capture-kind verb; merchant keeps the raw name
+    expect(
+      within(dialog).getByDisplayValue('Pay to CHAN DELIGHT RECIPE')
+    ).toBeInTheDocument()
     expect(
       within(dialog).getAllByDisplayValue(/CHAN DELIGHT RECIPE/i).length
-    ).toBeGreaterThanOrEqual(1)
+    ).toBeGreaterThanOrEqual(2)
 
     // Account is AUTO-prefilled with the TNG eWallet (auto-capture is
     // TNG-only). The modal loads pickers async — wait for them, then

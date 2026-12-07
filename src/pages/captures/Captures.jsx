@@ -43,6 +43,34 @@ function timeAgo(iso) {
   return `${days} d ago`
 }
 
+/** Which TNG notification pattern produced this capture — derived from
+ *  the dedup key, which embeds the notification title (set by the APK:
+ *  `tng|<title>|<len>|<ts>|<device>`). Stable strings from the T2
+ *  catalogue; unknown patterns fall back to a generic verb. */
+function captureKind(capture) {
+  const title = (capture.dedup_key ?? '').split('|')[1] ?? ''
+  if (title.includes('Transfer Successful')) return 'transfer'
+  if (title.includes('DuitNow Payment')) return 'pay'
+  if (title.includes("You've received money")) return 'receive'
+  // Ka-ching incoming + any unknown pattern
+  return capture.direction === 'income' ? 'receive' : 'transfer'
+}
+
+/** Human title for the confirm form, per the capture kind:
+ *  transfer → "Transfer to XXX", receive → "Receive Money from XXX",
+ *  pay → "Pay to XXX". */
+function captureTitle(capture) {
+  const who = capture.counterparty ?? 'unknown'
+  switch (captureKind(capture)) {
+    case 'pay':
+      return `Pay to ${who}`
+    case 'receive':
+      return `Receive Money from ${who}`
+    default:
+      return `Transfer to ${who}`
+  }
+}
+
 /** Form-shaped prefill for the AddTransactionModal from a capture.
  *  account_id is prefilled with the user's TNG eWallet account (auto
  *  capture is TNG-only, so the money always moves there); the user can
@@ -55,7 +83,7 @@ function captureToPrefill(capture, tngAccountId) {
     account_id: tngAccountId ?? '',
     category_id: '',
     to_account_id: '',
-    title: capture.counterparty ?? 'Auto-captured transaction',
+    title: captureTitle(capture),
     description: capture.note ?? '',
     date: capture.captured_at,
     merchant: capture.counterparty ?? '',
