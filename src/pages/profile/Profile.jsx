@@ -1266,13 +1266,13 @@ export default function Profile() {
         </section>
 
         {/* B. Stats strip (5 tiles) */}
-        <section aria-label="Your stats" className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-          {stats.map((stat) => (
+        <section aria-label="Your stats" className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {stats.map((stat, i) => (
             <div
               key={stat.label}
               className={`rounded-2xl border border-primary-light/60 p-4 text-center ${
                 stat.label === 'Total Balance' ? 'bg-periwinkle/50' : 'bg-white'
-              }`}
+              } ${i === stats.length - 1 && stats.length % 2 === 0 ? 'col-span-2 sm:col-span-1' : ''}`}
             >
               <p className="truncate text-sm font-bold text-ink">{stat.value}</p>
               <p className="mt-0.5 text-[11px] font-medium text-ink/50">{stat.label}</p>
