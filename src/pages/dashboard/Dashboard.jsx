@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertTriangle, ArrowRight, Eye, EyeOff, Plus, ScanLine, Target, TrendingDown, TrendingUp, Wallet, X } from 'lucide-react'
+import { AlertTriangle, ArrowRight, BellRing, Eye, EyeOff, Plus, ScanLine, Target, TrendingDown, TrendingUp, Wallet, X } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
 import AddTransactionModal from '../../components/common/AddTransactionModal'
 import Button from '../../components/common/Button'
@@ -8,6 +8,7 @@ import { useFab } from '../../components/common/FabContext'
 import { Avatar } from '../../components/common/Navbar'
 import { useAuth } from '../../hooks/useAuth'
 import { getPreferences } from '../../services/profileService'
+import { getPendingCaptureCount } from '../../services/captureService'
 import {
   getTransactions,
   getAccountsWithBalances,
@@ -119,6 +120,7 @@ export default function Dashboard() {
   const [accounts, setAccounts] = useState([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
+  const [pendingCaptures, setPendingCaptures] = useState(0)
   const [balanceNudgeDismissed, setBalanceNudgeDismissed] = useState(false)
   // First-run nudge: shown while every account still has a zero opening
   // balance, unless dismissed.
@@ -130,15 +132,19 @@ export default function Dashboard() {
   const [modalOpen, setModalOpen] = useState(false)
   const fab = useFab()
 
-  // Initial + retry fetch; setState only inside promise callbacks
+  // Initial + retry fetch; setState only inside promise callbacks.
+  // The pending-capture count is fetched alongside (best-effort: a
+  // failure just means no nudge, never a broken dashboard).
   function fetchAll() {
     Promise.all([
       getTransactions(),
       getAccountsWithBalances(),
+      getPendingCaptureCount().catch(() => 0),
     ])
-      .then(([txRows, accountRows]) => {
+      .then(([txRows, accountRows, captureCount]) => {
         setTransactions(txRows)
         setAccounts(accountRows)
+        setPendingCaptures(captureCount)
         setLoadError('')
         setLoading(false)
       })
@@ -369,6 +375,28 @@ export default function Dashboard() {
                 <X size={14} />
               </button>
             </div>
+          )}
+
+          {/* Auto-capture nudge: pending captures to review */}
+          {pendingCaptures > 0 && (
+            <Link
+              to="/captures"
+              className="flex items-center gap-3 rounded-2xl border border-primary-light/70 bg-white px-4 py-3 text-sm shadow-card transition hover:border-primary/40"
+            >
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent/15 text-accent">
+                <BellRing size={16} />
+              </span>
+              <span className="min-w-0 flex-1 text-ink/80">
+                <span className="font-semibold text-ink">
+                  {pendingCaptures} auto-captured{' '}
+                  {pendingCaptures === 1 ? 'transaction' : 'transactions'}
+                </span>{' '}
+                waiting for your review.
+              </span>
+              <span className="flex shrink-0 items-center gap-1 text-xs font-semibold text-primary">
+                Review now <ArrowRight size={14} />
+              </span>
+            </Link>
           )}
 
           {/* Account balance cards */}

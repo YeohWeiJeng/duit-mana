@@ -48,6 +48,15 @@ vi.mock('../services/analyticsService', () => ({
   getAccountsWithBalances: vi.fn(async () => ACCOUNTS),
 }))
 
+// Dashboard also fetches the pending auto-capture count (nudge banner)
+vi.mock('../services/captureService', () => ({
+  getPendingCaptureCount: vi.fn(async () => 2),
+  getPendingCaptures: vi.fn(async () => []),
+  getRecentDecisions: vi.fn(async () => []),
+  confirmCapture: vi.fn(),
+  rejectCapture: vi.fn(),
+}))
+
 import { AuthProvider } from '../contexts/AuthContext'
 import NotificationPanel from '../components/common/NotificationPanel'
 import Navbar from '../components/common/Navbar'

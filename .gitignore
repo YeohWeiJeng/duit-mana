@@ -31,3 +31,9 @@ dist-ssr
 # Team-internal docs not meant for the repo
 planning/
 TESTING_GUIDE.md
+
+# Notification listener feasibility test — isolated from the main app
+NotificationTesting/
+
+# Flutter companion app local env (contains Supabase keys)
+NotificationTesting/listener_app/dart_defines.env

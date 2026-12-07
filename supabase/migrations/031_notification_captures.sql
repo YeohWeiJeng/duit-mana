@@ -110,7 +110,10 @@ grant execute on function public.insert_notification_capture (
 -- Creates the transaction (source='auto') and links the capture to it.
 -- The capture must be the caller's own PENDING row; the transaction
 -- fields are user-adjusted on the web before confirming (account /
--- category / description), so they arrive as parameters.
+-- category / title / description), so they arrive as parameters.
+-- Column shape matches the CURRENT transactions table (migrations
+-- 008–010): title (required), merchant (location was dropped), items
+-- jsonb, description optional.
 create function public.confirm_notification_capture (
   p_capture_id uuid,
   p_transaction_type text,
@@ -118,9 +121,10 @@ create function public.confirm_notification_capture (
   p_category_id bigint,
   p_account_id uuid,
   p_to_account_id uuid,   -- transfers only, else null
+  p_title text,
   p_description text,
-  p_transaction_date timestamptz,
-  p_location text
+  p_merchant text,
+  p_transaction_date timestamptz
 )
 returns uuid
 language plpgsql
@@ -148,17 +152,24 @@ begin
 
   -- Shape mirrors the DB CHECK (transaction_shape_check) on
   -- transactions: transfers need to_account_id ≠ account_id and no
-  -- category; expense/income need a category and no to_account_id.
+  -- category; expense/income need no to_account_id. items is empty
+  -- (the capture carries no line items), title required (from the
+  -- review form, prefilled with the counterparty).
   insert into public.transactions (
     user_id, transaction_type, amount, category_id, account_id,
-    to_account_id, description, transaction_date, location, source
+    to_account_id, title, description, merchant, items,
+    transaction_date, source
   )
   values (
     v_user, p_transaction_type, p_amount,
     case when p_transaction_type = 'transfer' then null else p_category_id end,
     p_account_id,
     case when p_transaction_type = 'transfer' then p_to_account_id else null end,
-    p_description, p_transaction_date, nullif(p_location, ''), 'auto'
+    coalesce(nullif(p_title, ''), 'Auto-captured transaction'),
+    nullif(p_description, ''),
+    case when p_transaction_type = 'transfer' then null else nullif(p_merchant, '') end,
+    '[]'::jsonb,
+    p_transaction_date, 'auto'
   )
   returning id into v_tx_id;
 
@@ -173,7 +184,7 @@ end;
 $$;
 
 grant execute on function public.confirm_notification_capture (
-  uuid, text, numeric, bigint, uuid, uuid, text, timestamptz, text
+  uuid, text, numeric, bigint, uuid, uuid, text, text, text, timestamptz
 ) to authenticated;
 
 -- ---------- RPC: reject a capture ----------

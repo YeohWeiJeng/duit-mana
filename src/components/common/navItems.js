@@ -13,6 +13,7 @@ import {
   CommunityIcon,
   FriendsIcon,
   AnalyticsIcon,
+  CapturesIcon,
   ProfileIcon,
 } from '../icons/navIcons'
 
@@ -24,9 +25,12 @@ export const PRIMARY_TABS = [
 ]
 
 // All links shown in the desktop sidebar and the mobile drawer.
+// (Auto-Captured is a review queue, not a primary destination: sidebar
+// + drawer only, with a Dashboard nudge when captures are pending.)
 export const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', end: true, Icon: DashboardIcon },
   { to: '/expenses', label: 'Expenses', Icon: ExpensesIcon },
+  { to: '/captures', label: 'Auto-Captured', Icon: CapturesIcon },
   { to: '/community', label: 'Community', Icon: CommunityIcon },
   { to: '/friends', label: 'Friends', Icon: FriendsIcon },
   { to: '/analytics', label: 'Analytics', Icon: AnalyticsIcon },

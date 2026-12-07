@@ -73,7 +73,14 @@ function formFrom(initial) {
   }
 }
 
-export default function AddTransactionModal({ open, onClose, initial, transaction, onSaved }) {
+export default function AddTransactionModal({
+  open,
+  onClose,
+  initial,
+  transaction,
+  onSaved,
+  onSubmitOverride, // captures flow: page runs its own save RPC
+}) {
   const { profile } = useAuth()
   const [accounts, setAccounts] = useState([])
   const [categories, setCategories] = useState([])
@@ -253,6 +260,24 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
     const validationError = validateTransaction(form)
     if (validationError) {
       setError(validationError)
+      return
+    }
+
+    // Capture-confirm flow: the CAPTURES page owns the save (it runs
+    // confirm_notification_capture, which creates the transaction AND
+    // links the capture server-side). Without this hook the modal
+    // would insert a row directly, double-creating the transaction.
+    if (onSubmitOverride) {
+      setSaving(true)
+      try {
+        await onSubmitOverride(form)
+        handleClose()
+        setForm(formFrom(null))
+      } catch (err) {
+        setError(err.message ?? 'Could not save.')
+      } finally {
+        setSaving(false)
+      }
       return
     }
 
