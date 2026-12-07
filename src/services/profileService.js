@@ -49,11 +49,18 @@ export async function uploadAvatar(file, userId, previousPath = null) {
 
   const compressed = await compressImage(file, COMPRESSION_PRESETS.avatar)
   const ext = (compressed.name.split('.').pop() || '').toLowerCase() || 'jpg'
+  const stillHeic = ['heic', 'heif'].includes(ext)
   const path = `${userId}/${crypto.randomUUID()}.${ext}`
 
+  // Empty file.type (common for HEIC picks the browser can't decode,
+  // so compressImage returns the original file) must still be sent as
+  // an image MIME type or the storage layer may reject/serve it wrong.
   const { error: upErr } = await supabase.storage
     .from(BUCKET)
-    .upload(path, compressed, { contentType: compressed.type, upsert: false })
+    .upload(path, compressed, {
+      contentType: compressed.type || (stillHeic ? 'image/heic' : 'image/jpeg'),
+      upsert: false,
+    })
   if (upErr) throw upErr
 
   const { error: dbErr } = await supabase
