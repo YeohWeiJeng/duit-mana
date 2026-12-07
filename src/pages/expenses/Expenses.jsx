@@ -73,8 +73,9 @@ function TransactionRow({ tx, onEdit, onDelete, photoCount = 0 }) {
 
   // Lazy-load the photo metadata when the row is first expanded
   const [photosError, setPhotosError] = useState(false)
+  const photosLoaded = photos !== null
   useEffect(() => {
-    if (!expanded || photos !== null) return
+    if (!expanded || photosLoaded) return
     let cancelled = false
     getTransactionPhotos(tx.id)
       .then((rows) => {
@@ -89,7 +90,7 @@ function TransactionRow({ tx, onEdit, onDelete, photoCount = 0 }) {
     return () => {
       cancelled = true
     }
-  }, [expanded, photos !== null, tx.id])
+  }, [expanded, photosLoaded, tx.id])
 
   const hasExtras = items.length > 0 || photoCount > 0
 

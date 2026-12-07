@@ -1024,8 +1024,17 @@ export default function Profile() {
   }
 
   useEffect(() => {
-    reloadCategories().catch(() => setCategories([]))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    let cancelled = false
+    getCategories()
+      .then((rows) => {
+        if (!cancelled) setCategories(rows)
+      })
+      .catch(() => {
+        if (!cancelled) setCategories([])
+      })
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   // My module's data: accounts + balances from Supabase

@@ -25,12 +25,13 @@ export default function Dropdown({
   // Grouped mode passes `groups`; resolve the selected label from either
   // shape so the button text works in both.
   const flatOptions = options ?? groups?.flatMap((g) => g.options) ?? []
+  const flatOptionsLength = flatOptions.length
   const selected = flatOptions.find((o) => o.value === value)
 
   const measure = useCallback(() => {
     if (!buttonRef.current) return
     const rect = buttonRef.current.getBoundingClientRect()
-    const estimatedHeight = Math.min(flatOptions.length, 8) * 36 + 16
+    const estimatedHeight = Math.min(flatOptionsLength, 8) * 36 + 16
     const up =
       rect.bottom + estimatedHeight > window.innerHeight &&
       rect.top > estimatedHeight
@@ -42,7 +43,7 @@ export default function Dropdown({
       bottom: up ? window.innerHeight - rect.top + 4 : undefined,
       top: up ? undefined : rect.bottom + 4,
     })
-  }, [align, options?.length ?? flatOptions.length])
+  }, [align, flatOptionsLength])
 
   // Measure synchronously after the open paint so the list never appears
   // at a stale position (e.g. under the neighbouring picker).
