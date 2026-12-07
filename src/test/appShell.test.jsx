@@ -46,14 +46,14 @@ describe('App shell components', () => {
     expect(screen.getByRole('button', { name: /log out/i })).toBeInTheDocument()
   })
 
-  it('MobileTabBar renders three tabs and a quick-action button', () => {
+  it('MobileTabBar renders four tabs and a quick-action button', () => {
     render(
       withProviders(<MobileTabBar />, ['/expenses'])
     )
 
     const nav = screen.getByRole('navigation', { name: /mobile navigation/i })
     const tabs = within(nav).getAllByRole('link')
-    expect(tabs).toHaveLength(3)
+    expect(tabs).toHaveLength(4)
 
     // FAB shows on action pages and opens its placeholder modal
     const fab = within(nav).getByRole('button', { name: 'Add Transaction' })

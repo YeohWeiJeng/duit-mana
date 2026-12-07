@@ -5,8 +5,8 @@
 // (icon only, word removed).
 //
 // PRIMARY_TABS: the four destinations in the mobile bottom tab bar.
-// (Friends, Analytics and Profile are reachable via the mobile drawer,
-// the desktop sidebar, and the navbar avatar.)
+// (Friends and Profile are reachable via the mobile drawer, the desktop
+// sidebar, and the navbar avatar.)
 import {
   DashboardIcon,
   ExpensesIcon,
@@ -20,6 +20,7 @@ export const PRIMARY_TABS = [
   { to: '/', label: 'Dashboard', end: true, Icon: DashboardIcon },
   { to: '/expenses', label: 'Expenses', Icon: ExpensesIcon },
   { to: '/community', label: 'Community', Icon: CommunityIcon },
+  { to: '/analytics', label: 'Analytics', Icon: AnalyticsIcon },
 ]
 
 // All links shown in the desktop sidebar and the mobile drawer.
