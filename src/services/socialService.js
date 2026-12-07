@@ -843,6 +843,26 @@ export async function updatePost(
 }
 
 /**
+ * Rewrites a post's whole gallery (post_photos rows). Paths must be
+ * 'post-images/<user>/<file>' storage paths; duplicates are dropped.
+ * RLS: only the author can insert/delete rows for their own post.
+ */
+export async function setPostPhotos(postId, userId, paths) {
+  const unique = [...new Set(paths.filter(Boolean))]
+  const del = await supabase
+    .from('post_photos')
+    .delete()
+    .eq('post_id', postId)
+    .eq('user_id', userId)
+  if (del.error) return { error: del.error }
+  if (unique.length === 0) return { error: null }
+  const { error } = await supabase.from('post_photos').insert(
+    unique.map((path) => ({ post_id: postId, user_id: userId, storage_path: path }))
+  )
+  return { error }
+}
+
+/**
  * Best-effort extraction of the Storage object path from a public URL:
  * `…/storage/v1/object/public/post-images/<userId>/<uuid>.<ext>` →
  * `<userId>/<uuid>.<ext>`. Returns null when the URL doesn't match the
