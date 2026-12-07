@@ -1,7 +1,7 @@
 import { supabase } from '../lib/supabaseClient'
 
 /**
- * captureService — auto-captured notification drafts (migration 031).
+ * captureService — auto-captured notification drafts (migration 006).
  *
  * Pending drafts arrive from the companion APK via
  * insert_notification_capture (SECURITY DEFINER — rows already scoped
@@ -60,7 +60,7 @@ export async function getRecentDecisions(limit = 10) {
  * The transaction fields are user-adjusted on the review page before
  * confirming (account/category/title chosen at confirm time), so they
  * arrive as parameters — same contract as
- * confirm_notification_capture (migration 031; current transactions
+ * confirm_notification_capture (migration 006; current transactions
  * shape: title required, merchant, no location). Returns the new
  * transaction id.
  */

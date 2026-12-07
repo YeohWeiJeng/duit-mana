@@ -130,6 +130,11 @@ create table if not exists public.transactions (
   tax_rate_pct numeric(5, 2),
   tax_amount numeric(12, 2) check (tax_amount is null or tax_amount >= 0),
   transaction_date timestamptz not null default now (),
+  -- How the transaction was created: manual entry, receipt scan, or
+  -- confirmed auto-capture (migration 006). Powers "auto-recorded"
+  -- provenance display/filtering.
+  source text not null default 'manual'
+    check (source in ('manual', 'scan', 'auto')),
   receipt_url text,                   -- Supabase Storage path, never inline blobs
   status text not null default 'active'
     check (status in ('active', 'voided')),
@@ -163,6 +168,8 @@ comment on column public.transactions.tax_rate_pct is
   'Optional tax rate in percent the user entered (16 = 16%). NULL = no tax.';
 comment on column public.transactions.tax_amount is
   'Optional resolved tax amount in RM included in `amount`. NULL = no tax.';
+comment on column public.transactions.source is
+  'How the transaction was created: manual, scan, or auto (confirmed auto-capture).';
 
 create index if not exists transactions_user_date_idx
   on public.transactions (user_id, transaction_date desc);
@@ -172,6 +179,9 @@ create index if not exists transactions_user_date_title_idx
 
 create index if not exists transactions_user_merchant_idx
   on public.transactions (user_id, merchant);
+
+create index if not exists transactions_source_idx
+  on public.transactions (user_id, source);
 
 alter table public.transactions enable row level security;
 

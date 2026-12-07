@@ -1,5 +1,5 @@
 -- =============================================================
--- Migration 031: notification_captures
+-- Migration 006: notification_captures
 -- Auto-captured TNG payment notifications (companion APK pipeline).
 -- Capture drafts live HERE, never inside transactions: pending drafts
 -- are untrusted input awaiting user confirmation on the web.
@@ -111,8 +111,8 @@ grant execute on function public.insert_notification_capture (
 -- The capture must be the caller's own PENDING row; the transaction
 -- fields are user-adjusted on the web before confirming (account /
 -- category / title / description), so they arrive as parameters.
--- Column shape matches the CURRENT transactions table (migrations
--- 008–010): title (required), merchant (location was dropped), items
+-- Column shape matches the CURRENT transactions table (migration
+-- 002): title (required), merchant (location was dropped), items
 -- jsonb, description optional.
 create function public.confirm_notification_capture (
   p_capture_id uuid,
