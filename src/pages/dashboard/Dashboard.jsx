@@ -378,7 +378,7 @@ export default function Dashboard() {
                 My Accounts
               </h2>
               <Link
-                to="/expenses"
+                to="/profile"
                 className="flex items-center gap-1 text-sm font-medium text-primary hover:text-primary/80"
               >
                 Manage <ArrowRight size={14} />
