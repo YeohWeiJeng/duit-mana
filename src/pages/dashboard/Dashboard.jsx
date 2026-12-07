@@ -5,7 +5,6 @@ import MainLayout from '../../components/layout/MainLayout'
 import AddTransactionModal from '../../components/common/AddTransactionModal'
 import Button from '../../components/common/Button'
 import { useFab } from '../../components/common/FabContext'
-import { Avatar } from '../../components/common/Navbar'
 import { useAuth } from '../../hooks/useAuth'
 import { getPreferences } from '../../services/profileService'
 import {
@@ -460,10 +459,6 @@ export default function Dashboard() {
               </Button>
             </div>
           </section>
-
-          <div className="hidden justify-center lg:flex">
-            <Avatar name={profile?.full_name ?? "?"} size="lg" colorIndex={1} />
-          </div>
         </div>
       </div>
 
