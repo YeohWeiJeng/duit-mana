@@ -14,6 +14,15 @@
  */
 
 import { supabase } from '../lib/supabaseClient'
+import { compressImage, COMPRESSION_PRESETS } from '../utils/compressImage'
+import {
+  getSignedUrl,
+  warmSignedUrls,
+  invalidateSignedUrl,
+} from '../utils/signedUrlCache'
+
+const AVATAR_BUCKET = 'avatars'
+const POST_IMAGE_BUCKET = 'post-images'
 
 /** shared lookup: profile info for a list of user ids (Map by id) */
 async function getProfilesByIds(ids) {
@@ -57,15 +66,17 @@ function isExternalUrl(value) {
 async function resolveAvatarUrls(paths) {
   const unique = [...new Set(paths.filter(Boolean))]
   if (unique.length === 0) return new Map()
-  const { data, error } = await supabase.storage
-    .from('avatars')
-    .createSignedUrls(unique, 60 * 60)
-  if (error) return new Map()
-  const map = new Map()
-  for (const item of data ?? []) {
-    map.set(item.path, item.signedUrl ?? null)
-  }
-  return map
+  // Batch-sign into the shared cache in one createSignedUrls call.
+  return warmSignedUrls(AVATAR_BUCKET, unique, async (missing) => {
+    const { data, error } = await supabase.storage
+      .from(AVATAR_BUCKET)
+      .createSignedUrls(missing, 60 * 60)
+    const map = new Map()
+    if (!error) {
+      for (const item of data ?? []) map.set(item.path, item.signedUrl ?? null)
+    }
+    return map
+  })
 }
 
 /**
@@ -413,6 +424,13 @@ export async function getFeedPosts(userId) {
 
   const data = rows.map((r) => toDisplayPost(r, byId, likedIds))
 
+  // Warm the post-photo signed-URL cache in one batch call so gallery
+  // images and the lightbox render from cache instead of N round-trips.
+  const photoPaths = rows.flatMap((r) => (r.photos ?? []).map((ph) => ph.storage_path ?? ph))
+  if (photoPaths.length > 0) {
+    warmPostPhotoUrls(photoPaths).catch(() => {})
+  }
+
   return { data, error: null }
 }
 
@@ -640,6 +658,12 @@ export async function getUserPosts(userId) {
   )
   if (likeErr) return { data: null, error: likeErr }
 
+  // Warm post-photo URLs in one batch call (My Posts gallery).
+  const photoPaths = rows.flatMap((r) => (r.photos ?? []).map((ph) => ph.storage_path ?? ph))
+  if (photoPaths.length > 0) {
+    warmPostPhotoUrls(photoPaths).catch(() => {})
+  }
+
   return { data: rows.map((r) => toDisplayPost(r, byId, likedIds)), error: null }
 }
 
@@ -723,8 +747,8 @@ export async function uploadPostImage(userId, file) {
   // Some browsers hand iPhone photos over with an EMPTY file.type but an
   // .heic/.heif extension — accept those; migration 009's bucket allows
   // image/heic explicitly.
-  const ext = (file.name.split('.').pop() || '').toLowerCase()
-  const heicish = ['heic', 'heif'].includes(ext) || file.type === 'image/heic' || file.type === 'image/heif'
+  const rawExt = (file.name.split('.').pop() || '').toLowerCase()
+  const heicish = ['heic', 'heif'].includes(rawExt) || file.type === 'image/heic' || file.type === 'image/heif'
   const isImage = (file.type && file.type.startsWith('image/')) || heicish
   if (!isImage) {
     return { data: null, error: { message: 'Please choose an image file (JPG, PNG, GIF or WebP).' } }
@@ -733,16 +757,23 @@ export async function uploadPostImage(userId, file) {
     return { data: null, error: { message: 'Photo must be 10 MB or smaller.' } }
   }
 
+  // Resize/re-encode before upload. HEIC sources can't be decoded by
+  // canvas, so compressImage falls back to the original file and the
+  // upload proceeds exactly as before.
+  const compressed = await compressImage(file, COMPRESSION_PRESETS.photo)
+  const ext = (compressed.name.split('.').pop() || '').toLowerCase()
+  const stillHeic = ['heic', 'heif'].includes(ext)
+
   const uniqueId =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
       : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
   const path = `${userId}/${uniqueId}.${ext || 'jpg'}`
 
-  const { error } = await supabase.storage.from('post-images').upload(path, file, {
+  const { error } = await supabase.storage.from('post-images').upload(path, compressed, {
     // Empty file.type (common for HEIC picks) must still be sent as an
     // image MIME type or the storage layer may sniff/serve it wrong.
-    contentType: file.type || (heicish ? 'image/heic' : 'image/jpeg'),
+    contentType: compressed.type || (stillHeic ? 'image/heic' : 'image/jpeg'),
     upsert: false,
   })
   if (error) return { data: null, error }
@@ -762,6 +793,7 @@ export async function deletePostImage(path) {
   if (!path) return
   try {
     await supabase.storage.from('post-images').remove([path])
+    invalidateSignedUrl(POST_IMAGE_BUCKET, path.replace(/^post-images\//, ''))
   } catch {
     // best-effort only
   }
@@ -842,15 +874,37 @@ export async function deletePost(postId, userId) {
   return { data: data[0], error: null }
 }
 
-/** Signed URL for one post photo path (post-images bucket). */
+/** Signed URL for one post photo path (post-images bucket), cache-backed
+    so lightbox/gallery re-clicks reuse the browser's image cache. */
 export async function getPostPhotoUrl(path) {
   if (!path) return null
   // Some stored paths include a leading 'post-images/' — strip it so the
   // lookup doesn't double the prefix and fail.
   const clean = path.replace(/^post-images\//, '')
-  const { data, error } = await supabase.storage
-    .from('post-images')
-    .createSignedUrl(clean, 60 * 60)
-  if (error) return null
-  return data?.signedUrl ?? null
+  return getSignedUrl(POST_IMAGE_BUCKET, clean, async (p) => {
+    const { data, error } = await supabase.storage
+      .from(POST_IMAGE_BUCKET)
+      .createSignedUrl(p, 60 * 60)
+    if (error) return null
+    return data?.signedUrl ?? null
+  })
+}
+
+/** Batch-signs post_photos storage paths into the signed-URL cache in
+    ONE createSignedUrls call, so feed loads warm every gallery image
+    without per-image round-trips. Returns a Map { path -> url|null }. */
+export async function warmPostPhotoUrls(paths) {
+  const cleaned = paths
+    .filter((p) => p && p.startsWith('post-images/'))
+    .map((p) => p.replace(/^post-images\//, ''))
+  return warmSignedUrls(POST_IMAGE_BUCKET, cleaned, async (missing) => {
+    const { data, error } = await supabase.storage
+      .from(POST_IMAGE_BUCKET)
+      .createSignedUrls(missing, 60 * 60)
+    const map = new Map()
+    if (!error) {
+      for (const item of data ?? []) map.set(item.path, item.signedUrl ?? null)
+    }
+    return map
+  })
 }

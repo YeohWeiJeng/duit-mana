@@ -1,4 +1,6 @@
 import { supabase } from '../lib/supabaseClient'
+import { compressImage, COMPRESSION_PRESETS } from '../utils/compressImage'
+import { getSignedUrl, invalidateSignedUrl } from '../utils/signedUrlCache'
 
 /**
  * profileService — avatar upload/view and profile updates for the
@@ -45,12 +47,13 @@ export async function uploadAvatar(file, userId, previousPath = null) {
     throw new Error('Please choose an image file (JPG, PNG or WebP).')
   }
 
-  const ext = (file.name.split('.').pop() || '').toLowerCase() || 'jpg'
+  const compressed = await compressImage(file, COMPRESSION_PRESETS.avatar)
+  const ext = (compressed.name.split('.').pop() || '').toLowerCase() || 'jpg'
   const path = `${userId}/${crypto.randomUUID()}.${ext}`
 
   const { error: upErr } = await supabase.storage
     .from(BUCKET)
-    .upload(path, file, { contentType: file.type, upsert: false })
+    .upload(path, compressed, { contentType: compressed.type, upsert: false })
   if (upErr) throw upErr
 
   const { error: dbErr } = await supabase
@@ -62,18 +65,22 @@ export async function uploadAvatar(file, userId, previousPath = null) {
   // Best-effort cleanup of the replaced file
   if (previousPath) {
     await supabase.storage.from(BUCKET).remove([previousPath]).catch?.(() => {})
+    invalidateSignedUrl(BUCKET, previousPath)
   }
   return path
 }
 
-/** Short-lived signed URL for displaying an avatar. */
+/** Short-lived signed URL for displaying an avatar (cache-backed, so
+    route changes reuse the browser's image cache). */
 export async function getAvatarUrl(path) {
   if (!path) return null
-  const { data, error } = await supabase.storage
-    .from(BUCKET)
-    .createSignedUrl(path, 60 * 60)
-  if (error) return null
-  return data?.signedUrl ?? null
+  return getSignedUrl(BUCKET, path, async (p) => {
+    const { data, error } = await supabase.storage
+      .from(BUCKET)
+      .createSignedUrl(p, 60 * 60)
+    if (error) return null
+    return data?.signedUrl ?? null
+  })
 }
 
 /** Removes the stored avatar file and clears profiles.avatar_url. */
@@ -86,6 +93,7 @@ export async function deleteAvatar(userId, path) {
     .update({ avatar_url: null })
     .eq('id', userId)
   if (dbErr) throw dbErr
+  invalidateSignedUrl(BUCKET, path)
 }
 
 /** Updates the user's display name in profiles. */
