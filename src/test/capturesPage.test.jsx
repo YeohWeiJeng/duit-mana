@@ -58,10 +58,12 @@ vi.mock('../services/captureService', () => ({
 
 // The modal loads pickers from accountService/expenseService (the
 // REAL modules the component imports — mocking dashboardService here
-// once left the selects empty).
+// once left the selects empty). The page ALSO reads accounts for the
+// TNG prefill — a TNG account is included for that path.
 vi.mock('../services/accountService', () => ({
   getAccounts: vi.fn(async () => [
     { id: 'a1', name: 'Cash', account_type: 'cash' },
+    { id: 'a-tng', name: 'TNG eWallet', account_type: 'ewallet' },
   ]),
 }))
 vi.mock('../services/expenseService', () => ({
@@ -156,19 +158,18 @@ describe('Captures page', () => {
       within(dialog).getAllByDisplayValue(/CHAN DELIGHT RECIPE/i).length
     ).toBeGreaterThanOrEqual(1)
 
-    // User picks account + category (confirm-time choices). The
-    // modal loads its pickers async — wait for the options.
+    // Account is AUTO-prefilled with the TNG eWallet (auto-capture is
+    // TNG-only). The modal loads pickers async — wait for them, then
+    // verify the selection (the user can still change it).
     const accountSelect = screen.getByLabelText('Account')
     await waitFor(() =>
       expect(
         within(accountSelect).getAllByRole('option').length
-      ).toBeGreaterThan(1)
+      ).toBeGreaterThan(2)
     )
-    await user.selectOptions(
-      accountSelect,
-      within(accountSelect).getByRole('option', { name: 'Cash' })
-    )
-    // Select options carry ids as values
+    expect(accountSelect).toHaveValue('a-tng')
+    // Category is the remaining confirm-time choice; options carry ids
+    // as values
     await user.selectOptions(
       screen.getByLabelText('Category'),
       '1'
@@ -183,6 +184,9 @@ describe('Captures page', () => {
     expect(captureId).toBe('cap-1')
     expect(form.transaction_type).toBe('expense')
     expect(Number(form.amount)).toBe(5.35)
-    expect(form.account_id).toBe('a1')
+    // TNG account was prefilled (and left unchanged by the user)
+    expect(form.account_id).toBe('a-tng')
+    // Unset pickers arrive as null — never '' (Postgres uuid cast)
+    expect(form.to_account_id).toBeNull()
   })
 })

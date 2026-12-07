@@ -10,6 +10,7 @@ import {
   confirmCapture,
   rejectCapture,
 } from '../../services/captureService'
+import { getAccounts } from '../../services/accountService'
 import { formatCurrency } from '../../utils/formatCurrency'
 
 /**
@@ -42,14 +43,16 @@ function timeAgo(iso) {
   return `${days} d ago`
 }
 
-/** Form-shaped prefill for the AddTransactionModal from a capture. */
-function captureToPrefill(capture) {
+/** Form-shaped prefill for the AddTransactionModal from a capture.
+ *  account_id is prefilled with the user's TNG eWallet account (auto
+ *  capture is TNG-only, so the money always moves there); the user can
+ *  still change it. category stays a confirm-time choice. */
+function captureToPrefill(capture, tngAccountId) {
   const isIncome = capture.direction === 'income'
   return {
     transaction_type: isIncome ? 'income' : 'expense',
     amount: String(capture.amount),
-    // User picks account/category at confirm time (never guessed).
-    account_id: '',
+    account_id: tngAccountId ?? '',
     category_id: '',
     to_account_id: '',
     title: capture.counterparty ?? 'Auto-captured transaction',
@@ -142,12 +145,21 @@ export default function Captures() {
   const [rejecting, setRejecting] = useState(null) // capture being rejected
   const [deciding, setDeciding] = useState(false) // RPC in flight
   const [actionError, setActionError] = useState('')
+  const [tngAccountId, setTngAccountId] = useState(null) // prefilled account
 
   function fetchAll() {
-    Promise.all([getPendingCaptures(), getRecentDecisions()])
-      .then(([pendingRows, decisionRows]) => {
+    Promise.all([getPendingCaptures(), getRecentDecisions(), getAccounts()])
+      .then(([pendingRows, decisionRows, accounts]) => {
         setPending(pendingRows)
         setDecisions(decisionRows)
+        // Auto-capture is TNG-only: prefill the confirm form with the
+        // user's TNG eWallet account when one exists (any name containing
+        // "tng"/"touch" — the user can still change it in the modal).
+        const tng = accounts.find(
+          (a) =>
+            /tng|touch/i.test(a.name ?? '') || a.account_type === 'ewallet'
+        )
+        setTngAccountId(tng?.id ?? null)
         setLoadError('')
         setLoading(false)
       })
@@ -171,12 +183,15 @@ export default function Captures() {
       await confirmCapture(confirming.id, {
         transaction_type: form.transaction_type,
         amount: form.amount,
-        category_id: form.category_id,
-        account_id: form.account_id,
-        to_account_id: form.to_account_id,
+        // Empty-string pickers must arrive as NULL — Postgres cannot
+        // cast '' to uuid/bigint (the "invalid input syntax for type
+        // uuid" failure).
+        category_id: form.category_id || null,
+        account_id: form.account_id || null,
+        to_account_id: form.to_account_id || null,
         title: form.title,
-        description: form.description,
-        merchant: form.merchant,
+        description: form.description ?? null,
+        merchant: form.merchant ?? null,
         transaction_date: new Date(form.date).toISOString(),
       })
       setConfirming(null)
@@ -309,7 +324,7 @@ export default function Captures() {
       <AddTransactionModal
         open={!!confirming}
         onClose={() => setConfirming(null)}
-        initial={confirming ? captureToPrefill(confirming) : undefined}
+        initial={confirming ? captureToPrefill(confirming, tngAccountId) : undefined}
         onSubmitOverride={handleCaptureSubmit}
       />
 

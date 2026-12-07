@@ -39,12 +39,16 @@ export async function getPendingCaptureCount() {
   return count ?? 0
 }
 
-/** Recent decisions (confirmed/rejected), newest first, for history. */
+/** Recent decisions (confirmed/rejected), newest first, for history.
+ *  Windowed to the last 48 hours so the page never fills with stale
+ *  decisions. */
 export async function getRecentDecisions(limit = 10) {
+  const since = new Date(Date.now() - 48 * 3600 * 1000).toISOString()
   const { data, error } = await supabase
     .from('notification_captures')
     .select('*')
     .in('status', ['confirmed', 'rejected'])
+    .gte('decided_at', since)
     .order('decided_at', { ascending: false })
     .limit(limit)
   if (error) throw error
@@ -65,12 +69,14 @@ export async function confirmCapture(captureId, form) {
     p_capture_id: captureId,
     p_transaction_type: form.transaction_type,
     p_amount: Number(form.amount),
-    p_category_id: form.category_id,
-    p_account_id: form.account_id,
-    p_to_account_id: form.to_account_id,
+    // Null (not empty string) for unset pickers — Postgres cannot cast
+    // '' to bigint/uuid.
+    p_category_id: form.category_id || null,
+    p_account_id: form.account_id || null,
+    p_to_account_id: form.to_account_id || null,
     p_title: form.title,
-    p_description: form.description,
-    p_merchant: form.merchant,
+    p_description: form.description || null,
+    p_merchant: form.merchant || null,
     p_transaction_date: form.transaction_date,
   })
   if (error) throw error
