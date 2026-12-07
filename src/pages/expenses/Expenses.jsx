@@ -141,7 +141,7 @@ function TransactionRow({ tx, onEdit, onDelete, photoCount = 0 }) {
             <p className="text-xs text-ink/40">{time}</p>
           </div>
           {/* Mobile actions: always visible, compact */}
-          <div className="flex items-center gap-0.5 sm:hidden">
+          <div className="flex items-center gap-1 sm:hidden">
             <button
               type="button"
               onClick={() => hasExtras && setExpanded((v) => !v)}
@@ -152,7 +152,7 @@ function TransactionRow({ tx, onEdit, onDelete, photoCount = 0 }) {
                   : `${title} has no item details`
               }
               disabled={!hasExtras}
-              className="rounded-lg p-1.5 text-ink/30 enabled:text-ink/40 enabled:active:bg-primary-light/40 disabled:cursor-default"
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-ink/30 enabled:text-ink/40 enabled:active:bg-primary-light/40 disabled:cursor-default"
             >
               <ChevronDown
                 size={15}
@@ -163,7 +163,7 @@ function TransactionRow({ tx, onEdit, onDelete, photoCount = 0 }) {
               type="button"
               onClick={() => onEdit(tx)}
               aria-label={`Edit ${title}`}
-              className="rounded-lg p-1.5 text-ink/40 active:bg-primary-light/40"
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-ink/40 active:bg-primary-light/40"
             >
               <Pencil size={15} />
             </button>
@@ -171,7 +171,7 @@ function TransactionRow({ tx, onEdit, onDelete, photoCount = 0 }) {
               type="button"
               onClick={() => onDelete(tx)}
               aria-label={`Delete ${title}`}
-              className="rounded-lg p-1.5 text-ink/40 active:bg-expense/10 active:text-expense"
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-ink/40 active:bg-expense/10 active:text-expense"
             >
               <Trash2 size={15} />
             </button>
@@ -219,7 +219,7 @@ function TransactionRow({ tx, onEdit, onDelete, photoCount = 0 }) {
       {expanded && items.length > 0 && (
         <ul
           aria-label={`Items in ${tx.title}`}
-          className="mt-2 ml-13 divide-y divide-primary-light/40 rounded-xl border border-primary-light/60 bg-white"
+          className="mt-2 ml-0 divide-y divide-primary-light/40 rounded-xl border border-primary-light/60 bg-white sm:ml-13"
         >
           {items.map((item, i) => (
             <li
@@ -235,17 +235,17 @@ function TransactionRow({ tx, onEdit, onDelete, photoCount = 0 }) {
         </ul>
       )}
       {expanded && photosError && (
-        <p className="mt-2 ml-13 rounded-xl border border-expense/30 bg-expense/10 px-3 py-2 text-xs text-expense">
+        <p className="mt-2 ml-0 rounded-xl border border-expense/30 bg-expense/10 px-3 py-2 text-xs text-expense sm:ml-13">
           Could not load photos: {photosError}
         </p>
       )}
       {expanded && photos === null && photoCount > 0 && (
-        <div className="mt-2 ml-13 h-20 w-20 animate-pulse rounded-xl bg-primary-light/30" />
+        <div className="mt-2 ml-0 h-20 w-20 animate-pulse rounded-xl bg-primary-light/30 sm:ml-13" />
       )}
       {expanded && photos !== null && photos.length > 0 && (
         <div
           aria-label={`Photos for ${tx.title}`}
-          className="mt-2 ml-13 flex flex-wrap gap-2"
+          className="mt-2 ml-0 flex flex-wrap gap-2 sm:ml-13"
         >
           {photos.map((p) => (
             <GalleryPhoto
@@ -550,7 +550,7 @@ export default function Expenses() {
           <div
             role="tablist"
             aria-label="Filter by transaction type"
-            className="flex gap-1 rounded-full bg-white p-1 shadow-[0_4px_12px_rgba(17,17,17,0.06)]"
+            className="grid w-full grid-cols-4 gap-1 rounded-full bg-white p-1 shadow-[0_4px_12px_rgba(17,17,17,0.06)] sm:inline-flex sm:w-auto"
           >
             {FILTERS.map((f) => (
               <button
@@ -558,7 +558,7 @@ export default function Expenses() {
                 role="tab"
                 aria-selected={filter === f.value}
                 onClick={() => setFilter(f.value)}
-                className={`rounded-full px-3 py-1.5 text-sm font-medium transition ${
+                className={`whitespace-nowrap rounded-full px-3 py-1.5 text-center text-sm font-medium transition sm:text-left ${
                   filter === f.value
                     ? 'bg-primary text-white'
                     : 'text-ink/60 hover:text-ink'
@@ -609,7 +609,7 @@ export default function Expenses() {
               ))}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex w-full items-center gap-2 sm:w-auto">
               <Dropdown
                 label="Filter by category"
                 groups={[
@@ -638,7 +638,7 @@ export default function Expenses() {
                 value={categoryFilter}
                 onChange={setCategoryFilter}
                 minWidth="10rem"
-                buttonWidth="10rem sm:w-auto sm:flex-1"
+                buttonClassName="flex-1 w-full sm:w-40 sm:flex-none"
                 align="right"
               />
               <Dropdown
@@ -647,7 +647,7 @@ export default function Expenses() {
                 value={sort}
                 onChange={setSort}
                 minWidth="10rem"
-                buttonWidth="10rem sm:w-auto sm:flex-1"
+                buttonClassName="flex-1 w-full sm:w-40 sm:flex-none"
                 align="right"
               />
             </div>
@@ -655,46 +655,50 @@ export default function Expenses() {
 
           {/* Row 2: custom range — compact inputs with a dash separator
               and a clear button that appears only when a range is set */}
-          <div className="mt-3 flex items-center gap-2 border-t border-primary-light/40 pt-3">
-            <span className="shrink-0 text-xs font-medium text-ink/50">
-              Custom range
-            </span>
-            <input
-              type="date"
-              value={rangeStart}
-              max={rangeEnd || undefined}
-              onChange={(e) => setRangeStart(e.target.value)}
-              aria-label="Range start date"
-              className="min-w-0 flex-1 rounded-full border border-primary-light bg-white px-3 py-1.5 text-sm text-ink outline-none focus:border-primary"
-            />
-            <span className="shrink-0 text-ink/30" aria-hidden="true">
-              –
-            </span>
-            <input
-              type="date"
-              value={rangeEnd}
-              min={rangeStart || undefined}
-              onChange={(e) => setRangeEnd(e.target.value)}
-              aria-label="Range end date"
-              className="min-w-0 flex-1 rounded-full border border-primary-light bg-white px-3 py-1.5 text-sm text-ink outline-none focus:border-primary"
-            />
-            {rangeActive && (
-              <button
-                type="button"
-                onClick={() => {
-                  setRangeStart('')
-                  setRangeEnd('')
-                }}
-                className="shrink-0 rounded-full border border-primary-light px-3 py-1.5 text-xs font-semibold text-ink/60 transition hover:border-primary hover:text-ink"
-              >
-                Clear
-              </button>
-            )}
+          <div className="mt-3 border-t border-primary-light/40 pt-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="shrink-0 text-xs font-medium text-ink/50">
+                Custom range
+              </span>
+              {rangeActive && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRangeStart('')
+                    setRangeEnd('')
+                  }}
+                  className="shrink-0 rounded-full border border-primary-light px-3 py-1.5 text-xs font-semibold text-ink/60 transition hover:border-primary hover:text-ink"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+            <div className="mt-2 grid grid-cols-2 items-center gap-2 sm:flex">
+              <input
+                type="date"
+                value={rangeStart}
+                max={rangeEnd || undefined}
+                onChange={(e) => setRangeStart(e.target.value)}
+                aria-label="Range start date"
+                className="min-w-0 rounded-full border border-primary-light bg-white px-3 py-1.5 text-sm text-ink outline-none focus:border-primary sm:flex-1"
+              />
+              <span className="hidden shrink-0 text-ink/30 sm:inline" aria-hidden="true">
+                –
+              </span>
+              <input
+                type="date"
+                value={rangeEnd}
+                min={rangeStart || undefined}
+                onChange={(e) => setRangeEnd(e.target.value)}
+                aria-label="Range end date"
+                className="min-w-0 rounded-full border border-primary-light bg-white px-3 py-1.5 text-sm text-ink outline-none focus:border-primary sm:flex-1"
+              />
+            </div>
           </div>
         </div>
 
         {/* Summary strip */}
-        <div className="flex items-center gap-2 rounded-2xl border border-primary-light/60 bg-white px-4 py-3 text-sm">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-2xl border border-primary-light/60 bg-white px-4 py-3 text-sm">
           <ArrowDownUp size={16} className="text-primary" />
           <span className="text-ink/60">
             {filtered.length} transaction{filtered.length === 1 ? '' : 's'}

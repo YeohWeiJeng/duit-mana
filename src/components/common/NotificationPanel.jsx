@@ -117,7 +117,7 @@ export default function NotificationPanel({ open, onClose, items = [], onRefresh
         ref={panelRef}
         role="dialog"
         aria-label="Notifications"
-        className="absolute right-2 top-2 w-80 max-w-[calc(100vw-1rem)] overflow-hidden rounded-3xl border border-primary-light/60 bg-white shadow-[0_24px_48px_rgba(17,17,17,0.2)] sm:right-4 sm:top-16"
+        className="absolute inset-x-2 top-16 mx-auto w-auto max-w-sm overflow-hidden rounded-3xl border border-primary-light/60 bg-white shadow-[0_24px_48px_rgba(17,17,17,0.2)] sm:inset-x-auto sm:right-4 sm:w-80"
       >
         <div className="flex items-center justify-between border-b border-primary-light/50 px-4 py-3">
           <h2 className="text-sm font-semibold text-ink">Notifications</h2>

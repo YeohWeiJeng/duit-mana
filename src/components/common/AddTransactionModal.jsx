@@ -649,7 +649,7 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
         {/* Date & time */}
         {/* Date & time — merchant sits alongside for expenses only.
             Income/transfer have no merchant or receipt. */}
-        <div className={form.transaction_type === 'expense' ? 'grid grid-cols-2 gap-3' : ''}>
+        <div className={form.transaction_type === 'expense' ? 'grid grid-cols-1 gap-3 sm:grid-cols-2' : ''}>
           <div>
             <label htmlFor="tx-date" className="mb-1 block text-sm font-medium text-ink/80">
               Date & time

@@ -272,7 +272,7 @@ export default function Dashboard() {
             <div className="mt-6 grid grid-cols-2 gap-3">
               <div className="rounded-2xl bg-white/12 p-4">
                 <p className="text-xs font-medium text-white/75">This Week</p>
-                <p className="mt-1 flex items-baseline gap-2 text-xl font-semibold">
+                <p className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xl font-semibold">
                   {money(spentWeek)}
                   {weekTrend !== null && (
                     <span
@@ -288,7 +288,7 @@ export default function Dashboard() {
               </div>
               <div className="rounded-2xl bg-white/12 p-4">
                 <p className="text-xs font-medium text-white/75">This Month</p>
-                <p className="mt-1 flex items-baseline gap-2 text-xl font-semibold">
+                <p className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xl font-semibold">
                   {money(spentMonth)}
                   {monthTrend !== null && (
                     <span

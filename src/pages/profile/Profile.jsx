@@ -1132,7 +1132,7 @@ function ManageCategoriesSection({ categories, onReload }) {
 
       <form
         onSubmit={submit}
-        className="flex items-center gap-2 border-t border-primary-light/50 px-4 py-3"
+        className="flex flex-wrap items-center gap-2 border-t border-primary-light/50 px-4 py-3 sm:flex-nowrap"
       >
         <input
           type="text"
@@ -1339,7 +1339,7 @@ function PreferencesSection({ accounts, onPreferencesSaved }) {
       </p>
       <div className="mt-4 space-y-3">
         {/* Default Account */}
-        <div className="flex items-center justify-between gap-3 rounded-2xl bg-primary-light/20 px-4 py-3">
+        <div className="flex flex-col items-stretch gap-3 rounded-2xl bg-primary-light/20 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <span className="text-sm text-ink">
             Default Account
             <span className="block text-xs text-ink/50">
@@ -1354,7 +1354,7 @@ function PreferencesSection({ accounts, onPreferencesSaved }) {
             onChange={(e) =>
               save({ default_account_id: e.target.value || null }, 'default_account_id')
             }
-            className={`${inputClass} max-w-[55%]`}
+            className={`${inputClass} sm:max-w-[55%]`}
           >
             <option value="">None / Ask every time</option>
             {accounts.map((a) => (
@@ -1366,7 +1366,7 @@ function PreferencesSection({ accounts, onPreferencesSaved }) {
         </div>
 
         {/* Monthly Budget Target */}
-        <div className="flex items-center justify-between gap-3 rounded-2xl bg-primary-light/20 px-4 py-3">
+        <div className="flex flex-col items-stretch gap-3 rounded-2xl bg-primary-light/20 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <span className="text-sm text-ink">
             Monthly Budget Target (RM)
             <span className="block text-xs text-ink/50">
@@ -1390,12 +1390,12 @@ function PreferencesSection({ accounts, onPreferencesSaved }) {
                 e.currentTarget.blur()
               }
             }}
-            className={`${inputClass} w-32`}
+            className={`${inputClass} w-full sm:w-32`}
           />
         </div>
 
         {/* Default Expenses Period */}
-        <div className="flex items-center justify-between gap-3 rounded-2xl bg-primary-light/20 px-4 py-3">
+        <div className="flex flex-col items-stretch gap-3 rounded-2xl bg-primary-light/20 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <span className="text-sm text-ink">
             Default Expenses Period
             <span className="block text-xs text-ink/50">
@@ -1457,14 +1457,14 @@ function PreferencesSection({ accounts, onPreferencesSaved }) {
         />
 
         {/* CSV export */}
-        <div className="flex items-center justify-between gap-3 rounded-2xl border border-primary-light/60 px-4 py-3">
+        <div className="flex flex-col items-stretch gap-3 rounded-2xl border border-primary-light/60 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <span className="text-sm text-ink">
             Export Transactions (CSV)
             <span className="block text-xs text-ink/50">
               Download all transactions as a spreadsheet file
             </span>
           </span>
-          <Button variant="secondary" size="sm" onClick={exportCsv} disabled={exporting}>
+          <Button variant="secondary" size="sm" className="shrink-0" onClick={exportCsv} disabled={exporting}>
             <Download size={14} />
             {exporting ? 'Exporting…' : 'Export CSV'}
           </Button>
