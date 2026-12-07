@@ -7,7 +7,7 @@
  * data until their modules' backend phases.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import {
   ArrowRight,
   CalendarDays,
@@ -83,10 +83,10 @@ import {
   getPostPhotoUrl,
   getRecentTransactionsForPost,
   updatePost as updatePostInDb,
+  setPostPhotos,
   deletePost as deletePostInDb,
   uploadPostImage,
   deletePostImage,
-  extractStoragePathFromUrl,
 } from '../../services/socialService'
 import friendsData from '../../data/mock/friends.json'
 import { formatCurrency } from '../../utils/formatCurrency'
@@ -94,6 +94,8 @@ import { formatCurrency } from '../../utils/formatCurrency'
 const ME = profile[0]
 
 const POSTS_PER_PAGE = 5
+// Max photos per post (matches the Community composer cap)
+const MAX_POST_PHOTOS = 10
 
 const POST_FILTERS = [
   { value: 'all', label: 'All' },
@@ -125,66 +127,78 @@ function EditPostModal({ open, onClose, initial, onRequestConfirm, transactions:
   const [hideAmount, setHideAmount] = useState(initial?.hide_amount ?? false)
   const [txQuery, setTxQuery] = useState('')
 
-  // Photo editing: pendingFile (File|null), pendingPreview
-  // (null = keep current, '' = remove, blob URL = new photo).
-  const [pendingFile, setPendingFile] = useState(null)
-  const [pendingPreview, setPendingPreview] = useState(null)
+  // Photo editing: pending NEW photos [{file, previewUrl}] plus
+  // removedPaths (existing gallery paths marked for removal on Save).
+  const [pending, setPending] = useState([])
+  const [removedPaths, setRemovedPaths] = useState([])
   const [photoError, setPhotoError] = useState(null)
   const galleryInputRef = useRef(null)
   const cameraInputRef = useRef(null)
 
+  const modalStateRef = useRef({ pending: [], removedPaths: [] })
+  useEffect(() => {
+    modalStateRef.current = { pending, removedPaths }
+  }, [pending, removedPaths])
   useEffect(() => {
     return () => {
-      if (pendingPreview && pendingPreview.startsWith('blob:')) {
-        URL.revokeObjectURL(pendingPreview)
-      }
+      modalStateRef.current.pending.forEach((p) => URL.revokeObjectURL(p.previewUrl))
     }
-  }, [pendingPreview])
+  }, [])
 
-  // Reset the pending change when the modal closes (event-driven, not an
+  const existingPaths = (initial?.photos ?? []).map((p) => p.storage_path ?? p)
+  const keptCount = existingPaths.length - removedPaths.length
+
+  // Reset the pending changes when the modal closes (event-driven, not an
   // effect reacting to `open`, to avoid cascading renders).
   function handleModalClose() {
-    if (pendingPreview && pendingPreview.startsWith('blob:')) {
-      URL.revokeObjectURL(pendingPreview)
-    }
-    setPendingFile(null)
-    setPendingPreview(null)
+    modalStateRef.current.pending.forEach((p) => URL.revokeObjectURL(p.previewUrl))
+    setPending([])
+    setRemovedPaths([])
     setPhotoError(null)
     onClose?.()
   }
 
-  function selectPhoto(file) {
+  function selectPhotos(fileList) {
     setPhotoError(null)
-    if (!file) return
-    if (!file.type || (!file.type.startsWith('image/') && !/\.(heic|heif)$/i.test(file.name))) {
-      setPhotoError('Please choose an image file (JPG, PNG, GIF or WebP).')
-      return
+    const files = Array.from(fileList ?? [])
+    if (files.length === 0) return
+    const accepted = []
+    let rejectedMessage = null
+    for (const file of files) {
+      if (!file.type || (!file.type.startsWith('image/') && !/\.(heic|heif)$/i.test(file.name))) {
+        rejectedMessage = 'Please choose image files (JPG, PNG, GIF or WebP).'
+        continue
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        rejectedMessage = 'Each photo must be 10 MB or smaller.'
+        continue
+      }
+      if (keptCount + pending.length + accepted.length >= MAX_POST_PHOTOS) {
+        rejectedMessage = `A post can have up to ${MAX_POST_PHOTOS} photos.`
+        break
+      }
+      accepted.push({ file, previewUrl: URL.createObjectURL(file) })
     }
-    if (file.size > 10 * 1024 * 1024) {
-      setPhotoError('Photo must be 10 MB or smaller.')
-      return
-    }
-    if (pendingPreview && pendingPreview.startsWith('blob:')) {
-      URL.revokeObjectURL(pendingPreview)
-    }
-    setPendingFile(file)
-    setPendingPreview(URL.createObjectURL(file))
-  }
-
-  function clearPendingPhoto() {
-    if (pendingPreview && pendingPreview.startsWith('blob:')) {
-      URL.revokeObjectURL(pendingPreview)
-    }
-    setPendingFile(null)
-    setPendingPreview(null) // back to "keep current"
+    if (accepted.length > 0) setPending((prev) => [...prev, ...accepted])
+    if (rejectedMessage) setPhotoError(rejectedMessage)
     if (galleryInputRef.current) galleryInputRef.current.value = ''
     if (cameraInputRef.current) cameraInputRef.current.value = ''
   }
 
-  const removeRequested = pendingPreview === '' && !!initial?.image_url
-  // Show the current photo while a removal is pending (hint explains it).
-  const previewSrc =
-    pendingPreview === null || pendingPreview === '' ? initial?.image_url : pendingPreview
+  function removePending(index) {
+    setPending((prev) => {
+      URL.revokeObjectURL(prev[index].previewUrl)
+      return prev.filter((_, i) => i !== index)
+    })
+    if (galleryInputRef.current) galleryInputRef.current.value = ''
+    if (cameraInputRef.current) cameraInputRef.current.value = ''
+  }
+
+  function toggleRemoveExisting(path) {
+    setRemovedPaths((prev) =>
+      prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path]
+    )
+  }
 
   const attachOptions = txQuery.trim()
     ? MY_EXPENSES.filter(
@@ -205,7 +219,8 @@ function EditPostModal({ open, onClose, initial, onRequestConfirm, transactions:
     if (!content.trim()) return
     // TC-PR-03: confirm before saving — the parent runs the update and
     // owns the loading/toast states; the modal stays open until success.
-    // Photo tri-state: file → new upload, '' → remove, null → unchanged.
+    // Photos: files → uploads appended to the gallery, removedPaths →
+    // existing photos deleted; empty change leaves the gallery untouched.
     onRequestConfirm({
       content: content.trim(),
       transactionId: attached?.id ?? null,
@@ -219,8 +234,10 @@ function EditPostModal({ open, onClose, initial, onRequestConfirm, transactions:
             amount: attached.amount ?? null,
           }
         : null,
-      photoFile: pendingFile,
-      photoAction: pendingFile ? 'replace' : removeRequested ? 'remove' : 'keep',
+      photoFiles: pending.map((p) => p.file),
+      removedPaths,
+      photoAction:
+        pending.length > 0 ? 'add' : removedPaths.length > 0 ? 'remove' : 'keep',
     })
   }
 
@@ -243,96 +260,120 @@ function EditPostModal({ open, onClose, initial, onRequestConfirm, transactions:
           />
         </div>
 
-        {/* Photo: current/pending preview + Gallery / Retake / Remove */}
+        {/* Photos: current gallery with per-photo remove, pending new
+            photos, and multi-select Gallery / camera add controls */}
         <div>
           <p id="edit-post-photo-label" className="mb-1 text-sm font-medium text-ink/80">
-            Photo
+            Photos (up to {MAX_POST_PHOTOS})
           </p>
           {photoError && (
             <p role="alert" className="mb-2 rounded-xl bg-expense/10 px-3 py-2 text-xs text-expense">
               {photoError}
             </p>
           )}
-          {previewSrc ? (
-            <div className="space-y-2">
-              <div className="relative overflow-hidden rounded-2xl border border-primary-light">
-                <img src={previewSrc} alt="Current or pending photo" className="max-h-64 w-full object-cover" />
-                {pendingFile && (
+          {existingPaths.length > 0 ? (
+            <ul aria-label="Current post photos" className="grid grid-cols-3 gap-2">
+              {existingPaths.map((path, i) => {
+                const removed = removedPaths.includes(path)
+                return (
+                  <li
+                    key={path}
+                    className={`relative overflow-hidden rounded-xl border transition ${
+                      removed ? 'border-expense/50 opacity-40' : 'border-primary-light'
+                    }`}
+                  >
+                    <MyPostImage
+                      pathOrUrl={path}
+                      alt={`Current photo ${i + 1}`}
+                      className="aspect-square w-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      aria-label={removed ? `Keep photo ${i + 1}` : `Remove photo ${i + 1}`}
+                      aria-pressed={removed}
+                      onClick={() => toggleRemoveExisting(path)}
+                      className={`absolute right-1 top-1 flex h-7 w-7 items-center justify-center rounded-full text-white backdrop-blur transition ${
+                        removed ? 'bg-primary/80' : 'bg-ink/60 hover:bg-expense'
+                      }`}
+                    >
+                      {removed ? <Check size={14} /> : <X size={14} />}
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          ) : (
+            <p className="text-sm text-ink/50">No photos — add some below.</p>
+          )}
+          {removedPaths.length > 0 && (
+            <p className="mt-2 text-xs text-expense">
+              {removedPaths.length} photo{removedPaths.length === 1 ? '' : 's'} will be removed when you Save Changes.
+            </p>
+          )}
+          {pending.length > 0 && (
+            <ul aria-label="New photos to add" className="mt-2 grid grid-cols-3 gap-2">
+              {pending.map((p, i) => (
+                <li
+                  key={p.previewUrl}
+                  className="relative overflow-hidden rounded-xl border border-primary/40"
+                >
+                  <img
+                    src={p.previewUrl}
+                    alt={`New photo ${i + 1}`}
+                    className="aspect-square w-full object-cover"
+                  />
                   <button
                     type="button"
-                    aria-label="Clear pending photo"
-                    onClick={clearPendingPhoto}
-                    className="absolute right-2 top-2 flex h-9 w-9 items-center justify-center rounded-full bg-ink/60 text-white backdrop-blur transition hover:bg-ink/80"
+                    aria-label={`Remove new photo ${i + 1}`}
+                    onClick={() => removePending(i)}
+                    className="absolute right-1 top-1 flex h-7 w-7 items-center justify-center rounded-full bg-ink/60 text-white backdrop-blur transition hover:bg-ink/80"
                   >
-                    <X size={18} />
+                    <X size={14} />
                   </button>
-                )}
-              </div>
-              <p className="text-xs text-ink/50">
-                {removeRequested
-                  ? 'Photo will be removed when you Save.'
-                  : pendingFile
-                    ? 'New photo selected — Save Changes to apply.'
-                    : 'Current photo — pick a new one below or remove it.'}
-              </p>
-            </div>
-          ) : (
-            <p className="text-sm text-ink/50">No photo — add one below.</p>
+                </li>
+              ))}
+            </ul>
           )}
-          <div className="mt-2 flex flex-wrap gap-2">
-            <Button
-              type="button"
-              variant="secondary"
-              className="flex-1"
-              onClick={() => galleryInputRef.current?.click()}
-            >
-              <ImagePlus size={16} />
-              Choose from Gallery
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              className="flex-1"
-              onClick={() => cameraInputRef.current?.click()}
-            >
-              <Camera size={16} />
-              Retake Photo
-            </Button>
-            {initial?.image_url && (
+          {keptCount + pending.length < MAX_POST_PHOTOS && (
+            <div className="mt-2 flex flex-wrap gap-2">
               <Button
                 type="button"
                 variant="secondary"
                 className="flex-1"
-                onClick={() => {
-                  if (pendingPreview && pendingPreview.startsWith('blob:')) {
-                    URL.revokeObjectURL(pendingPreview)
-                  }
-                  setPendingFile(null)
-                  setPendingPreview('')
-                }}
+                onClick={() => galleryInputRef.current?.click()}
               >
-                <X size={16} />
-                Remove Photo
+                <ImagePlus size={16} />
+                Add from Gallery
               </Button>
-            )}
-            <input
-              ref={galleryInputRef}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              aria-label="Choose photo from gallery"
-              onChange={(e) => selectPhoto(e.target.files?.[0])}
-            />
-            <input
-              ref={cameraInputRef}
-              type="file"
-              accept="image/*"
-              capture="environment"
-              className="hidden"
-              aria-label="Take a photo"
-              onChange={(e) => selectPhoto(e.target.files?.[0])}
-            />
-          </div>
+              <Button
+                type="button"
+                variant="secondary"
+                className="flex-1"
+                onClick={() => cameraInputRef.current?.click()}
+              >
+                <Camera size={16} />
+                Take Photo
+              </Button>
+              <input
+                ref={galleryInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                className="hidden"
+                aria-label="Choose photo from gallery"
+                onChange={(e) => selectPhotos(e.target.files)}
+              />
+              <input
+                ref={cameraInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="hidden"
+                aria-label="Take a photo"
+                onChange={(e) => selectPhotos(e.target.files)}
+              />
+            </div>
+          )}
         </div>
 
         <div>
@@ -1132,7 +1173,7 @@ function ManageCategoriesSection({ categories, onReload }) {
 
       <form
         onSubmit={submit}
-        className="flex items-center gap-2 border-t border-primary-light/50 px-4 py-3"
+        className="flex flex-wrap items-center gap-2 border-t border-primary-light/50 px-4 py-3 sm:flex-nowrap"
       >
         <input
           type="text"
@@ -1339,7 +1380,7 @@ function PreferencesSection({ accounts, onPreferencesSaved }) {
       </p>
       <div className="mt-4 space-y-3">
         {/* Default Account */}
-        <div className="flex items-center justify-between gap-3 rounded-2xl bg-primary-light/20 px-4 py-3">
+        <div className="flex flex-col items-stretch gap-3 rounded-2xl bg-primary-light/20 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <span className="text-sm text-ink">
             Default Account
             <span className="block text-xs text-ink/50">
@@ -1354,7 +1395,7 @@ function PreferencesSection({ accounts, onPreferencesSaved }) {
             onChange={(e) =>
               save({ default_account_id: e.target.value || null }, 'default_account_id')
             }
-            className={`${inputClass} max-w-[55%]`}
+            className={`${inputClass} sm:max-w-[55%]`}
           >
             <option value="">None / Ask every time</option>
             {accounts.map((a) => (
@@ -1366,7 +1407,7 @@ function PreferencesSection({ accounts, onPreferencesSaved }) {
         </div>
 
         {/* Monthly Budget Target */}
-        <div className="flex items-center justify-between gap-3 rounded-2xl bg-primary-light/20 px-4 py-3">
+        <div className="flex flex-col items-stretch gap-3 rounded-2xl bg-primary-light/20 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <span className="text-sm text-ink">
             Monthly Budget Target (RM)
             <span className="block text-xs text-ink/50">
@@ -1390,12 +1431,12 @@ function PreferencesSection({ accounts, onPreferencesSaved }) {
                 e.currentTarget.blur()
               }
             }}
-            className={`${inputClass} w-32`}
+            className={`${inputClass} w-full sm:w-32`}
           />
         </div>
 
         {/* Default Expenses Period */}
-        <div className="flex items-center justify-between gap-3 rounded-2xl bg-primary-light/20 px-4 py-3">
+        <div className="flex flex-col items-stretch gap-3 rounded-2xl bg-primary-light/20 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <span className="text-sm text-ink">
             Default Expenses Period
             <span className="block text-xs text-ink/50">
@@ -1457,14 +1498,14 @@ function PreferencesSection({ accounts, onPreferencesSaved }) {
         />
 
         {/* CSV export */}
-        <div className="flex items-center justify-between gap-3 rounded-2xl border border-primary-light/60 px-4 py-3">
+        <div className="flex flex-col items-stretch gap-3 rounded-2xl border border-primary-light/60 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <span className="text-sm text-ink">
             Export Transactions (CSV)
             <span className="block text-xs text-ink/50">
               Download all transactions as a spreadsheet file
             </span>
           </span>
-          <Button variant="secondary" size="sm" onClick={exportCsv} disabled={exporting}>
+          <Button variant="secondary" size="sm" className="shrink-0" onClick={exportCsv} disabled={exporting}>
             <Download size={14} />
             {exporting ? 'Exporting…' : 'Export CSV'}
           </Button>
@@ -1480,10 +1521,8 @@ export default function Profile() {
     user,
     profile: userProfile,
     loading: authLoading,
-    logout,
     refreshProfile,
   } = useAuth()
-  const navigate = useNavigate()
   // Mobile FAB: same Add Transaction modal as Dashboard/Expenses.
   const fab = useFab()
   const [fabOpen, setFabOpen] = useState(false)
@@ -1751,29 +1790,53 @@ export default function Profile() {
 
   // TC-PR-03: update in Supabase AND refresh the list before the
   // loading spinner ends, so the edited post renders as loading finishes.
-  // The draft may carry a photo change: 'replace' (upload first),
-  // 'remove', or 'keep' (leave image_url untouched).
+  // The draft may carry photo changes: new uploads appended to the
+  // gallery and/or existing gallery paths removed.
   async function handleSavePost() {
     setSavingPost(true)
     setPostError(null)
 
-    let imageUrl = undefined
-    let uploadedPath = null
-    if (editDraft.photoAction === 'replace' && editDraft.photoFile) {
-      const { data, error: uploadError } = await uploadPostImage(user.id, editDraft.photoFile)
-      // Abort on ANY failure or malformed result — never drop the photo
-      // silently.
+    const newFiles = editDraft.photoFiles ?? []
+    const removedPaths = editDraft.removedPaths ?? []
+    const photoChanged = newFiles.length > 0 || removedPaths.length > 0
+
+    // Upload new photos first. ANY failure aborts — already-uploaded
+    // files are cleaned up so nothing is orphaned in Storage.
+    const uploaded = [] // {publicUrl, path}
+    for (const file of newFiles) {
+      const { data, error: uploadError } = await uploadPostImage(user.id, file)
       if (uploadError || !data?.publicUrl) {
+        for (const u of uploaded) await deletePostImage(u.path)
         if (data?.path) await deletePostImage(data.path)
         setSavingPost(false)
         setPostError(uploadError ?? { message: 'Photo upload failed — please try again.' })
         setEditDraft(null) // close the confirm dialog, keep the edit modal
         return
       }
-      imageUrl = data.publicUrl
-      uploadedPath = data.path
-    } else if (editDraft.photoAction === 'remove') {
-      imageUrl = null
+      uploaded.push(data)
+    }
+
+    // Rewrite the gallery: keep existing minus removed, append new paths
+    // (bucket-prefixed so the feed can sign them).
+    const kept = (editingPost.photos ?? [])
+      .map((p) => p.storage_path ?? p)
+      .filter((p) => !removedPaths.includes(p))
+    const nextPaths = [...kept, ...uploaded.map((u) => `post-images/${u.path}`)]
+
+    // Primary image: keep image_url when the first gallery slot is
+    // unchanged; otherwise point it at the new first photo (or clear it
+    // when the gallery became empty).
+    let imageUrl
+    if (photoChanged) {
+      if (nextPaths.length === 0) {
+        imageUrl = null
+      } else {
+        const firstOld = (editingPost.photos ?? [])[0]?.storage_path
+        imageUrl =
+          nextPaths[0] === firstOld
+            ? editingPost.image_url
+            : uploaded[0]?.publicUrl ?? editingPost.image_url
+      }
     }
 
     const { error } = await updatePostInDb(editingPost.id, user.id, {
@@ -1784,17 +1847,26 @@ export default function Profile() {
       snapshot: editDraft.snapshot,
     })
     if (!error) {
-      // Clean up the replaced/removed old file best-effort
-      if (imageUrl !== undefined && editingPost.image_url) {
-        const oldPath = extractStoragePathFromUrl(editingPost.image_url)
-        if (oldPath) await deletePostImage(oldPath)
+      // Gallery rows + Storage cleanup for removed photos
+      if (photoChanged) {
+        const { error: galleryError } = await setPostPhotos(editingPost.id, user.id, nextPaths)
+        if (galleryError) {
+          for (const u of uploaded) await deletePostImage(u.path)
+          setSavingPost(false)
+          setPostError(galleryError)
+          setEditDraft(null)
+          return
+        }
+        for (const p of removedPaths) {
+          await deletePostImage(p.replace(/^post-images\//, ''))
+        }
       }
       const { data: fresh } = await getUserPosts(user.id)
       if (fresh) setPosts(fresh)
     }
     setSavingPost(false)
     if (error) {
-      if (uploadedPath) await deletePostImage(uploadedPath) // no orphans
+      for (const u of uploaded) await deletePostImage(u.path) // no orphans
       setPostError(error)
       // Re-open the edit modal so the user can retry with their draft
       // intact; the confirm dialog itself closes.
@@ -2102,20 +2174,6 @@ export default function Profile() {
             label="My posts pages"
           />
         </section>
-
-        {/* F. Logout (mobile — desktop has the sidebar) */}
-        <div className="flex justify-center md:hidden">
-          <Button
-            variant="danger"
-            size="lg"
-            onClick={async () => {
-              await logout()
-              navigate('/login')
-            }}
-          >
-            Log Out
-          </Button>
-        </div>
 
         {/* Edit name modal */}
         <Modal

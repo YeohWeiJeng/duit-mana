@@ -78,6 +78,7 @@ import { AuthProvider } from '../contexts/AuthContext'
 import { FabProvider } from '../components/common/FabContext'
 import Expenses from '../pages/expenses/Expenses'
 import AddTransactionModal from '../components/common/AddTransactionModal'
+import { toTransactionRow } from '../services/expenseService'
 import { MobileTabBar } from '../components/common/Sidebar'
 
 function withProviders(ui, initialEntries = ['/expenses']) {
@@ -347,6 +348,86 @@ describe('AddTransactionModal', () => {
     await user.click(screen.getByRole('button', { name: 'Save Transaction' }))
     await waitFor(() => expect(onClose).toHaveBeenCalled())
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('shows the tax field for expenses with a % / RM toggle, live total, and saves the final amount', async () => {
+    const user = userEvent.setup()
+    render(withProviders(<AddTransactionModal open onClose={vi.fn()} />))
+    await screen.findByLabelText('Account')
+
+    // Tax row exists for expenses, empty by default
+    const taxInput = screen.getByLabelText('Tax (optional)')
+    expect(taxInput).toHaveValue(null)
+
+    await user.type(screen.getByLabelText('Amount (RM)'), '100')
+    await user.type(taxInput, '16')
+    expect(screen.getByLabelText('Final total with tax')).toHaveTextContent(
+      /RM 116\.00 final/
+    )
+
+    // Fill the rest and save
+    await user.selectOptions(
+      screen.getByLabelText('Category'),
+      screen.getByRole('option', { name: 'Food & Drinks' }).value
+    )
+    const accountSelect = screen.getByLabelText('Account')
+    await user.selectOptions(accountSelect, within(accountSelect).getAllByRole('option')[1].value)
+    await user.type(screen.getByLabelText('Title'), 'Groceries')
+    await user.click(screen.getByRole('button', { name: 'Save Transaction' }))
+
+    // The saved form carries the tax inputs; toTransactionRow (real, from
+    // the service) turns them into the final amount + tax columns.
+    await waitFor(() => expect(addTransaction).toHaveBeenCalled())
+    const form = addTransaction.mock.calls[0][0]
+    expect(form.tax_mode).toBe('pct')
+    expect(form.tax_rate_pct).toBe('16')
+    expect(form.tax_amount).toBe('')
+    const row = toTransactionRow(form)
+    expect(row.amount).toBe('116.00')
+    expect(row.tax_rate_pct).toBe(16)
+    expect(row.tax_amount).toBe(16)
+  })
+
+  it('switches to RM mode, computes the total, and swaps which field is shown', async () => {
+    const user = userEvent.setup()
+    render(withProviders(<AddTransactionModal open onClose={vi.fn()} />))
+    await screen.findByLabelText('Account')
+
+    await user.click(screen.getByRole('button', { name: 'Tax input mode: RM' }))
+    const taxInput = screen.getByLabelText('Tax (optional)')
+    await user.type(screen.getByLabelText('Amount (RM)'), '100')
+    await user.type(taxInput, '2.30')
+    expect(screen.getByLabelText('Final total with tax')).toHaveTextContent(
+      /Subtotal RM 100\.00 \+ tax RM 2\.30 = RM 102\.30 final/
+    )
+    // The % input is gone; only the RM input remains
+    expect(screen.queryByPlaceholderText('e.g. 16 for 16% SST')).not.toBeInTheDocument()
+  })
+
+  it('hides the tax field for income and transfers', async () => {
+    const user = userEvent.setup()
+    render(withProviders(<AddTransactionModal open onClose={vi.fn()} />))
+    await screen.findByLabelText('Account')
+
+    expect(screen.getByLabelText('Tax (optional)')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Income' }))
+    expect(screen.queryByLabelText('Tax (optional)')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Transfer' }))
+    expect(screen.queryByLabelText('Tax (optional)')).not.toBeInTheDocument()
+  })
+
+  it('shows the includes-tax note on transaction rows', async () => {
+    getTransactions.mockResolvedValue(
+      enriched([
+        {
+          ...mockTransactions[0],
+          tax_amount: '1.60',
+        },
+      ])
+    )
+    render(withProviders(<Expenses />))
+    await screen.findByText(mockTransactions[0].description)
+    expect(screen.getByText(/incl\. RM 1\.60 tax/)).toBeInTheDocument()
   })
 })
 

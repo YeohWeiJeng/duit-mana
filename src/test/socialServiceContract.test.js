@@ -46,12 +46,19 @@ vi.mock('../lib/supabaseClient', () => ({
           },
         })),
         remove: vi.fn(() => Promise.resolve({ data: [], error: null })),
+        createSignedUrls: vi.fn(async (paths = []) => ({
+          data: paths.map((path) => ({
+            path,
+            signedUrl: `https://signed.example/${path}`,
+          })),
+          error: null,
+        })),
       })),
     },
   },
 }))
 
-import { createPost, updatePost, getFeedPosts } from '../services/socialService'
+import { createPost, updatePost, getFeedPosts, searchUsers } from '../services/socialService'
 
 // Standard post row shape the DB returns (snake_case, as PostgREST does)
 function postRow(overrides = {}) {
@@ -135,5 +142,27 @@ describe('socialService <-> page contract (real service, mocked client)', () => 
     expect(calls.select.some((s) => typeof s === 'string' && s.includes('image_url'))).toBe(true)
     // And the mapped display row carries it through
     expect(data[0].image_url).toBe('https://x/pic.jpg')
+  })
+
+  it('searchUsers handles null avatar_url alongside storage paths without throwing', async () => {
+    const responses = [
+      {
+        data: [
+          { id: 'u2', full_name: 'Ben', avatar_url: null },
+          { id: 'u3', full_name: 'Cika', avatar_url: 'u3/avatar.jpg' },
+          { id: 'u4', full_name: 'Dan', avatar_url: 'https://cdn.example/dan.jpg' },
+        ],
+        error: null,
+      },
+    ]
+    calls.onFrom = () => responses.shift() ?? { data: [], error: null }
+
+    const { data, error } = await searchUsers('a', 'u1')
+    expect(error).toBeNull()
+    expect(data).toEqual([
+      { id: 'u2', full_name: 'Ben', avatar_url: null },
+      { id: 'u3', full_name: 'Cika', avatar_url: 'https://signed.example/u3/avatar.jpg' },
+      { id: 'u4', full_name: 'Dan', avatar_url: 'https://cdn.example/dan.jpg' },
+    ])
   })
 })

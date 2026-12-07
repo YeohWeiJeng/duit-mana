@@ -5,7 +5,6 @@ import MainLayout from '../../components/layout/MainLayout'
 import AddTransactionModal from '../../components/common/AddTransactionModal'
 import Button from '../../components/common/Button'
 import { useFab } from '../../components/common/FabContext'
-import { Avatar } from '../../components/common/Navbar'
 import { useAuth } from '../../hooks/useAuth'
 import { getPreferences } from '../../services/profileService'
 import { getPendingCaptureCount } from '../../services/captureService'
@@ -278,7 +277,7 @@ export default function Dashboard() {
             <div className="mt-6 grid grid-cols-2 gap-3">
               <div className="rounded-2xl bg-white/12 p-4">
                 <p className="text-xs font-medium text-white/75">This Week</p>
-                <p className="mt-1 flex items-baseline gap-2 text-xl font-semibold">
+                <p className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xl font-semibold">
                   {money(spentWeek)}
                   {weekTrend !== null && (
                     <span
@@ -294,7 +293,7 @@ export default function Dashboard() {
               </div>
               <div className="rounded-2xl bg-white/12 p-4">
                 <p className="text-xs font-medium text-white/75">This Month</p>
-                <p className="mt-1 flex items-baseline gap-2 text-xl font-semibold">
+                <p className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xl font-semibold">
                   {money(spentMonth)}
                   {monthTrend !== null && (
                     <span
@@ -406,7 +405,7 @@ export default function Dashboard() {
                 My Accounts
               </h2>
               <Link
-                to="/expenses"
+                to="/profile"
                 className="flex items-center gap-1 text-sm font-medium text-primary hover:text-primary/80"
               >
                 Manage <ArrowRight size={14} />
@@ -488,10 +487,6 @@ export default function Dashboard() {
               </Button>
             </div>
           </section>
-
-          <div className="hidden justify-center lg:flex">
-            <Avatar name={profile?.full_name ?? "?"} size="lg" colorIndex={1} />
-          </div>
         </div>
       </div>
 

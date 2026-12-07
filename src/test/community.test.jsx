@@ -24,6 +24,24 @@ vi.mock('../lib/supabaseClient', () => ({
         Promise.resolve({ data: [], error: null }).then(resolve)
       return builder
     }),
+    storage: {
+      from: vi.fn(() => ({
+        upload: vi.fn().mockResolvedValue({ data: {}, error: null }),
+        getPublicUrl: vi.fn(() => ({ data: { publicUrl: '' } })),
+        remove: vi.fn().mockResolvedValue({ data: [], error: null }),
+        createSignedUrl: vi.fn(async (path) => ({
+          data: { signedUrl: path ? `https://signed.example/${path}` : null },
+          error: null,
+        })),
+        createSignedUrls: vi.fn(async (paths = []) => ({
+          data: paths.map((path) => ({
+            path,
+            signedUrl: `https://signed.example/${path}`,
+          })),
+          error: null,
+        })),
+      })),
+    },
   },
 }))
 
@@ -43,8 +61,13 @@ vi.mock('../services/socialService', async (importOriginal) => {
     getRecentTransactionsForPost: vi.fn().mockResolvedValue({ data: [], error: null }),
     createPost: vi.fn().mockResolvedValue({ data: null, error: null }),
     updatePost: vi.fn().mockResolvedValue({ data: null, error: null }),
+    setPostPhotos: vi.fn().mockResolvedValue({ data: null, error: null }),
     uploadPostImage: vi.fn().mockResolvedValue({ data: null, error: null }),
     deletePostImage: vi.fn().mockResolvedValue({ data: null, error: null }),
+    getPostPhotoUrl: vi.fn(async (path) =>
+      path?.startsWith('post-images/') ? `https://signed.example/${path}` : null
+    ),
+    warmPostPhotoUrls: vi.fn().mockResolvedValue(new Map()),
     togglePostLike: vi.fn().mockResolvedValue({ data: true, error: null }),
     getPostComments: vi.fn().mockResolvedValue({ data: [], error: null }),
     addPostComment: vi.fn().mockResolvedValue({ data: null, error: null }),
@@ -64,6 +87,7 @@ import {
   getRecentTransactionsForPost,
   createPost,
   updatePost,
+  setPostPhotos,
   uploadPostImage,
   deletePostImage,
   togglePostLike,
@@ -444,7 +468,7 @@ describe('Community feed', () => {
     expect(screen.queryByRole('dialog', { name: 'New Post' })).not.toBeInTheDocument()
   })
 
-  it('photo preview renders and Remove clears it', async () => {
+  it('photo previews render and Remove clears them', async () => {
     // jsdom URL.createObjectURL is unimplemented — stub it
     URL.createObjectURL = vi.fn(() => 'blob:preview-1')
     URL.revokeObjectURL = vi.fn()
@@ -455,27 +479,28 @@ describe('Community feed', () => {
     const dialog = screen.getByRole('dialog', { name: 'New Post' })
     await user.type(within(dialog).getByLabelText("What's on your mind?"), 'Photo post')
 
-    // Select a photo via the hidden gallery input
+    // Select TWO photos via the hidden gallery input (multi-select)
     const file = new File(['fake-image-bytes'], 'sunset.jpg', { type: 'image/jpeg' })
-    await user.upload(within(dialog).getByLabelText('Choose photo from gallery'), file)
-
-    // Preview shows with the Remove button AND the swap controls stay
-    // visible beside it (one-tap replace/retake, Pass 2 #2)
-    const preview = await within(dialog).findByRole('img', { name: /photo to attach/i })
-    expect(preview).toHaveAttribute('src', 'blob:preview-1')
-    expect(within(dialog).getByRole('button', { name: 'Remove photo' })).toBeInTheDocument()
-    expect(within(dialog).getByRole('button', { name: 'Choose from Gallery' })).toBeInTheDocument()
-    expect(within(dialog).getByRole('button', { name: 'Retake Photo' })).toBeInTheDocument()
-
-    // Swapping the photo via the visible Gallery control works
     const file2 = new File(['other-bytes'], 'other.png', { type: 'image/png' })
-    await user.upload(within(dialog).getByLabelText('Choose photo from gallery'), file2)
-    const preview2 = await within(dialog).findByRole('img', { name: /photo to attach/i })
-    expect(preview2).toHaveAttribute('src', 'blob:preview-1') // stub returns same URL
+    await user.upload(within(dialog).getByLabelText('Choose photo from gallery'), [file, file2])
 
-    // Remove clears the preview and brings the plain buttons back
-    await user.click(within(dialog).getByRole('button', { name: 'Remove photo' }))
-    expect(within(dialog).queryByRole('img', { name: /photo to attach/i })).not.toBeInTheDocument()
+    // Both previews show with per-photo Remove buttons AND the add
+    // controls stay visible beside them
+    const previews = await within(dialog).findAllByRole('img', { name: /photo \d+ to attach/i })
+    expect(previews).toHaveLength(2)
+    expect(within(dialog).getByRole('button', { name: 'Remove photo 1' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Remove photo 2' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Add from Gallery' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Take Another Photo' })).toBeInTheDocument()
+
+    // Removing the first photo clears it and renumbers the rest
+    await user.click(within(dialog).getByRole('button', { name: 'Remove photo 1' }))
+    expect(within(dialog).getByRole('img', { name: /photo 1 to attach/i })).toHaveAttribute('src', 'blob:preview-1')
+    expect(within(dialog).queryByRole('img', { name: /photo 2 to attach/i })).not.toBeInTheDocument()
+
+    // Removing the last photo brings the plain buttons back
+    await user.click(within(dialog).getByRole('button', { name: 'Remove photo 1' }))
+    expect(within(dialog).queryByRole('img', { name: /photo \d+ to attach/i })).not.toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'Gallery' })).toBeInTheDocument()
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview-1')
   })
@@ -495,8 +520,8 @@ describe('Community feed', () => {
     await user.type(within(dialog).getByLabelText("What's on your mind?"), 'My photo post')
 
     const file = new File(['fake-image-bytes'], 'sunset.jpg', { type: 'image/jpeg' })
-    await user.upload(within(dialog).getByLabelText('Choose photo from gallery'), file)
-    await within(dialog).findByRole('img', { name: /photo to attach/i })
+    await user.upload(within(dialog).getByLabelText('Choose photo from gallery'), [file])
+    await within(dialog).findByRole('img', { name: /photo 1 to attach/i })
 
     // Confirm publish (Post → confirm dialog → Post)
     await user.click(within(dialog).getByRole('button', { name: 'Post' }))
@@ -530,8 +555,8 @@ describe('Community feed', () => {
     await user.type(within(dialog).getByLabelText("What's on your mind?"), 'Live photo post')
 
     const file = new File(['live-bytes'], 'live.jpg', { type: 'image/jpeg' })
-    await user.upload(within(dialog).getByLabelText('Choose photo from gallery'), file)
-    await within(dialog).findByRole('img', { name: /photo to attach/i })
+    await user.upload(within(dialog).getByLabelText('Choose photo from gallery'), [file])
+    await within(dialog).findByRole('img', { name: /photo 1 to attach/i })
 
     // The "server DB" gets the new post before the refresh that publish
     // triggers — mirroring how insert lands before getFeedPosts re-runs.
@@ -581,8 +606,8 @@ describe('Community feed', () => {
     await user.type(within(dialog).getByLabelText("What's on your mind?"), 'Doomed photo post')
 
     const file = new File(['doomed-bytes'], 'doomed.jpg', { type: 'image/jpeg' })
-    await user.upload(within(dialog).getByLabelText('Choose photo from gallery'), file)
-    await within(dialog).findByRole('img', { name: /photo to attach/i })
+    await user.upload(within(dialog).getByLabelText('Choose photo from gallery'), [file])
+    await within(dialog).findByRole('img', { name: /photo 1 to attach/i })
 
     // Confirm publish — the upload fails
     await user.click(within(dialog).getByRole('button', { name: 'Post' }))
@@ -597,7 +622,7 @@ describe('Community feed', () => {
     // open with the caption and photo intact for retry
     expect(await within(dialog).findByText(/photo upload failed — please try again\./i)).toBeInTheDocument()
     expect(within(dialog).getByLabelText("What's on your mind?").value).toBe('Doomed photo post')
-    expect(within(dialog).getByRole('img', { name: /photo to attach/i })).toBeInTheDocument()
+    expect(within(dialog).getByRole('img', { name: /photo 1 to attach/i })).toBeInTheDocument()
     await waitFor(() => {
       expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     })
@@ -630,7 +655,7 @@ describe('Community feed', () => {
     expect(within(post).queryByRole('button', { name: 'Edit photo' })).not.toBeInTheDocument()
   })
 
-  it("author's own post can replace its photo: upload + updatePost + toast", async () => {
+  it("author's own post can add photos: upload + updatePost + setPostPhotos + toast", async () => {
     URL.createObjectURL = vi.fn(() => 'blob:edit-1')
     URL.revokeObjectURL = vi.fn()
     const user = userEvent.setup()
@@ -640,6 +665,7 @@ describe('Community feed', () => {
         id: 'p-own', author_id: MOCK_USER.id, author_name: 'Shou Xian', avatar_url: null,
         content: 'My photo post', transaction_id: null, hide_amount: false, amount: null,
         image_url: 'https://example.supabase.co/storage/v1/object/public/post-images/u1/old.jpg',
+        photos: [{ storage_path: 'post-images/u1/old.jpg' }],
         like_count: 0, comment_count: 0, created_at: new Date().toISOString(),
       },
       {
@@ -654,22 +680,21 @@ describe('Community feed', () => {
     render(withProviders(<Community />))
     await screen.findByText(/my photo post/i)
 
-    // Own post shows the Edit Photo button; friend post does not
+    // Own post shows the Edit Photos button; friend post does not
     const ownPost = screen.getByLabelText('Post by Shou Xian')
     const friendPost = screen.getByLabelText('Post by Wei Jeng')
     expect(within(ownPost).getByRole('button', { name: 'Edit photo' })).toBeInTheDocument()
     expect(within(friendPost).queryByRole('button', { name: 'Edit photo' })).not.toBeInTheDocument()
 
-    // Open the edit-photo modal, pick a new photo, Save → green confirm
+    // Open the edit-photos modal, add a new photo, Save → green confirm
     await user.click(within(ownPost).getByRole('button', { name: 'Edit photo' }))
-    const dialog = screen.getByRole('dialog', { name: 'Edit Photo' })
+    const dialog = screen.getByRole('dialog', { name: 'Edit Photos' })
     const file = new File(['new-bytes'], 'new.jpg', { type: 'image/jpeg' })
-    await user.upload(within(dialog).getByLabelText('Choose photo from gallery'), file)
-    await within(dialog).findByText(/new photo selected — save to apply\./i)
+    await user.upload(within(dialog).getByLabelText('Choose photo from gallery'), [file])
+    expect(await within(dialog).findByRole('img', { name: /new photo 1/i })).toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: 'Save' }))
 
     const confirm = screen.getByRole('alertdialog')
-    expect(confirm).toHaveAttribute('aria-label', 'Update this post’s photo?')
     expect(updatePost).not.toHaveBeenCalled()
 
     uploadPostImage.mockResolvedValueOnce({
@@ -687,16 +712,22 @@ describe('Community feed', () => {
     await user.click(within(confirm).getByRole('button', { name: 'Save Photo' }))
 
     expect(uploadPostImage).toHaveBeenCalled()
+    // Existing photo kept + new one appended (bucket-prefixed for signing)
+    expect(setPostPhotos).toHaveBeenCalledWith('p-own', MOCK_USER.id, [
+      'post-images/u1/old.jpg',
+      'post-images/u1/new.jpg',
+    ])
+    // Primary image unchanged (first gallery slot untouched)
     expect(updatePost).toHaveBeenCalledWith(
       'p-own',
       MOCK_USER.id,
       expect.objectContaining({
-        imageUrl: 'https://example.supabase.co/storage/v1/object/public/post-images/u1/new.jpg',
+        imageUrl: 'https://example.supabase.co/storage/v1/object/public/post-images/u1/old.jpg',
       })
     )
-    // Old file cleaned up + toast shown
-    expect(deletePostImage).toHaveBeenCalledWith('u1/old.jpg')
-    expect(await screen.findByText(/post photo updated/i)).toBeInTheDocument()
+    // Nothing was removed, so no storage deletes happened
+    expect(deletePostImage).not.toHaveBeenCalled()
+    expect(await screen.findByText(/post photos updated/i)).toBeInTheDocument()
     await waitFor(() => {
       expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     })
@@ -709,6 +740,7 @@ describe('Community feed', () => {
         id: 'p-own2', author_id: MOCK_USER.id, author_name: 'Shou Xian', avatar_url: null,
         content: 'Removal target', transaction_id: null, hide_amount: false, amount: null,
         image_url: 'https://example.supabase.co/storage/v1/object/public/post-images/u1/old.jpg',
+        photos: [{ storage_path: 'post-images/u1/old.jpg' }],
         like_count: 0, comment_count: 0, created_at: new Date().toISOString(),
       },
     ]
@@ -720,25 +752,27 @@ describe('Community feed', () => {
 
     const ownPost = screen.getByLabelText('Post by Shou Xian')
     await user.click(within(ownPost).getByRole('button', { name: 'Edit photo' }))
-    const dialog = screen.getByRole('dialog', { name: 'Edit Photo' })
-    await user.click(within(dialog).getByRole('button', { name: 'Remove Photo' }))
-    await within(dialog).findByText(/photo will be removed when you save\./i)
+    const dialog = screen.getByRole('dialog', { name: 'Edit Photos' })
+    await user.click(within(dialog).getByRole('button', { name: 'Remove photo 1' }))
     await user.click(within(dialog).getByRole('button', { name: 'Save' }))
 
     // RED destructive theme for removal
     const confirm = screen.getByRole('alertdialog')
-    expect(within(confirm).getByText(/remove this photo\?/i)).toBeInTheDocument()
+    expect(within(confirm).getByText(/update this post.s photos\?/i)).toBeInTheDocument()
     expect(confirm.querySelector('span.rounded-full').className).toContain('expense')
 
-    mockFeedPosts[0] = { ...mockFeedPosts[0], image_url: null }
-    await user.click(within(confirm).getByRole('button', { name: 'Remove Photo' }))
+    mockFeedPosts[0] = { ...mockFeedPosts[0], image_url: null, photos: [] }
+    await user.click(within(confirm).getByRole('button', { name: 'Save Photo' }))
 
     expect(updatePost).toHaveBeenCalledWith(
       'p-own2',
       MOCK_USER.id,
       expect.objectContaining({ imageUrl: null })
     )
-    expect(await screen.findByText(/post photo removed/i)).toBeInTheDocument()
+    expect(setPostPhotos).toHaveBeenCalledWith('p-own2', MOCK_USER.id, [])
+    // The removed photo's file is deleted from Storage
+    expect(deletePostImage).toHaveBeenCalledWith('u1/old.jpg')
+    expect(await screen.findByText(/post photos removed/i)).toBeInTheDocument()
   })
 
   it('keeps the composer open with an inline error when creating fails', async () => {

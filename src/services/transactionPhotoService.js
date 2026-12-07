@@ -1,4 +1,10 @@
 import { supabase } from '../lib/supabaseClient'
+import { compressImage, COMPRESSION_PRESETS } from '../utils/compressImage'
+import {
+  getSignedUrl,
+  warmSignedUrls,
+  invalidateSignedUrl,
+} from '../utils/signedUrlCache'
 
 /**
  * transactionPhotoService — multi-photo support for personal
@@ -10,13 +16,17 @@ import { supabase } from '../lib/supabaseClient'
 
 const BUCKET = 'expense-photos'
 
-/** Uploads one photo and records its metadata row. Returns the row. */
+/** Uploads one photo and records its metadata row. Returns the row.
+    The image is compressed/resized client-side before it ever hits the
+    network; the original File is uploaded untouched when compression
+    isn't possible (HEIC, test environments). */
 export async function addTransactionPhoto(transactionId, file, userId) {
-  const ext = file.name.split('.').pop()?.toLowerCase() ?? 'jpg'
+  const compressed = await compressImage(file, COMPRESSION_PRESETS.photo)
+  const ext = compressed.name.split('.').pop()?.toLowerCase() ?? 'jpg'
   const path = `${userId}/${Date.now()}-${Math.floor(Math.random() * 1000)}.${ext}`
   const { error: upErr } = await supabase.storage
     .from(BUCKET)
-    .upload(path, file, { contentType: file.type, upsert: false })
+    .upload(path, compressed, { contentType: compressed.type, upsert: false })
   if (upErr) throw upErr
 
   const { data, error } = await supabase
@@ -32,7 +42,9 @@ export async function addTransactionPhoto(transactionId, file, userId) {
   return data
 }
 
-/** All photos for a transaction, oldest first. */
+/** All photos for a transaction, oldest first. Warms the signed-URL
+    cache in one batch call so expanding a row loads every thumbnail in
+    parallel without per-image signing round-trips. */
 export async function getTransactionPhotos(transactionId) {
   const { data, error } = await supabase
     .from('transaction_photos')
@@ -40,17 +52,38 @@ export async function getTransactionPhotos(transactionId) {
     .eq('transaction_id', transactionId)
     .order('created_at', { ascending: true })
   if (error) throw error
-  return data ?? []
+  const rows = data ?? []
+  if (rows.length > 0) {
+    await warmTransactionPhotoUrls(rows.map((r) => r.storage_path)).catch(() => {})
+  }
+  return rows
 }
 
-/** Short-lived signed URL for one photo path. */
+/** Batch-signs expense-photos paths into the signed-URL cache in ONE
+    createSignedUrls call. Returns a Map { path -> signedUrl|null }. */
+export async function warmTransactionPhotoUrls(paths) {
+  return warmSignedUrls(BUCKET, paths, async (missing) => {
+    const { data, error } = await supabase.storage
+      .from(BUCKET)
+      .createSignedUrls(missing, 60 * 60)
+    const map = new Map()
+    if (!error) {
+      for (const item of data ?? []) map.set(item.path, item.signedUrl ?? null)
+    }
+    return map
+  })
+}
+
+/** Short-lived signed URL for one photo path (cache-backed). */
 export async function getTransactionPhotoUrl(path) {
   if (!path) return null
-  const { data, error } = await supabase.storage
-    .from(BUCKET)
-    .createSignedUrl(path, 60 * 60)
-  if (error) return null
-  return data?.signedUrl ?? null
+  return getSignedUrl(BUCKET, path, async (p) => {
+    const { data, error } = await supabase.storage
+      .from(BUCKET)
+      .createSignedUrl(p, 60 * 60)
+    if (error) return null
+    return data?.signedUrl ?? null
+  })
 }
 
 /** Deletes one photo: both the storage file and its metadata row. */
@@ -70,6 +103,7 @@ export async function deleteTransactionPhoto(photoId) {
     .delete()
     .eq('id', photoId)
   if (delErr) throw delErr
+  if (data?.storage_path) invalidateSignedUrl(BUCKET, data.storage_path)
 }
 
 /** Photo counts per transaction id for the given list of ids.

@@ -14,6 +14,7 @@ import {
   validateTransaction,
   getCategories,
   addCategory,
+  resolveTax,
 } from '../../services/expenseService'
 import {
   addTransactionPhoto,
@@ -24,6 +25,13 @@ import {
 import { supabase } from '../../lib/supabaseClient'
 import { useAuth } from '../../contexts/AuthContext'
 import { getPreferences } from '../../services/profileService'
+import SuggestionInput from './SuggestionInput'
+import {
+  suggestTitles,
+  suggestMerchants,
+  suggestItems,
+  clearSuggestionHistory,
+} from '../../services/suggestionService'
 
 const inputClass =
   'w-full rounded-xl border border-primary-light bg-white px-4 py-2.5 text-sm text-ink placeholder-ink/40 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20'
@@ -66,6 +74,11 @@ function formFrom(initial) {
     description: initial?.description ?? '',
     date,
     merchant: initial?.merchant ?? '',
+    // Tax: expenses only. `tax_mode` picks the input style — 'pct' types a
+    // rate (16 = 16%), 'rm' types the exact RM tax. Defaults empty = no tax.
+    tax_mode: initial?.tax_rate_pct != null || !initial?.tax_amount ? 'pct' : 'rm',
+    tax_rate_pct: initial?.tax_rate_pct ?? '',
+    tax_amount: initial?.tax_amount ?? '',
     items: (initial?.items ?? []).map((i) => ({
       name: i.name ?? '',
       price: i.price ?? '',
@@ -253,6 +266,16 @@ export default function AddTransactionModal({
     form.amount !== '' &&
     Math.abs(Number(form.amount) - itemsSum) < 0.005
 
+  // Tax resolution mirrors resolveTax in expenseService so the live
+  // preview shows exactly what will be saved.
+  const taxInfo =
+    form.transaction_type === 'expense' ? resolveTax(form) : { taxRate: null, taxAmount: null }
+  const hasTax = taxInfo.taxAmount != null
+  const subtotal = Number(form.amount) || 0
+  const finalTotal = hasTax
+    ? Math.round((subtotal + taxInfo.taxAmount) * 100) / 100
+    : subtotal
+
   async function handleSubmit(e) {
     e.preventDefault()
     setError('')
@@ -312,6 +335,7 @@ export default function AddTransactionModal({
       handleClose()
       setForm(formFrom(null))
       setSeedKey(null)
+      clearSuggestionHistory() // suggestions include the just-saved tx
       onSaved?.(saved)
     } catch (err) {
       setError(err.message ?? 'Could not save the transaction.')
@@ -397,6 +421,83 @@ export default function AddTransactionModal({
             </div>
           )}
         </div>
+
+        {/* Tax — expenses only. Empty by default = no tax. The user types
+            either a rate (%) or an exact RM amount and the final total is
+            computed live; the saved amount becomes subtotal + tax. */}
+        {form.transaction_type === 'expense' && (
+          <div>
+            <div className="mb-1 flex items-center justify-between">
+              <label htmlFor="tx-tax" className="text-sm font-medium text-ink/80">
+                Tax <span className="font-normal text-ink/50">(optional)</span>
+              </label>
+              {/* % / RM toggle — defaults to % mode */}
+              <div className="flex rounded-lg bg-primary-light/25 p-0.5 text-xs font-semibold">
+                {[
+                  { value: 'pct', label: '%' },
+                  { value: 'rm', label: 'RM' },
+                ].map((mode) => (
+                  <button
+                    key={mode.value}
+                    type="button"
+                    aria-label={`Tax input mode: ${mode.label}`}
+                    aria-pressed={form.tax_mode === mode.value}
+                    onClick={() => {
+                      // Clear the other mode's value on switch
+                      setForm((f) => ({
+                        ...f,
+                        tax_mode: mode.value,
+                        tax_rate_pct: mode.value === 'pct' ? f.tax_rate_pct : '',
+                        tax_amount: mode.value === 'rm' ? f.tax_amount : '',
+                      }))
+                    }}
+                    className={`rounded-md px-2.5 py-1 transition ${
+                      form.tax_mode === mode.value
+                        ? 'bg-white text-ink shadow-sm'
+                        : 'text-ink/50 hover:text-ink'
+                    }`}
+                  >
+                    {mode.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {form.tax_mode === 'pct' ? (
+              <input
+                id="tx-tax"
+                type="number"
+                min="0"
+                max="100"
+                step="0.01"
+                value={form.tax_rate_pct}
+                onChange={(e) => setField('tax_rate_pct', e.target.value)}
+                placeholder="e.g. 16 for 16% SST"
+                className={inputClass}
+              />
+            ) : (
+              <input
+                id="tx-tax"
+                type="number"
+                min="0"
+                step="0.01"
+                value={form.tax_amount}
+                onChange={(e) => setField('tax_amount', e.target.value)}
+                placeholder="Tax amount in RM"
+                className={inputClass}
+              />
+            )}
+            {hasTax && (
+              <p className="mt-1 text-xs text-ink/50" aria-label="Final total with tax">
+                Subtotal RM {subtotal.toFixed(2)} + tax RM{' '}
+                {taxInfo.taxAmount.toFixed(2)}
+                {taxInfo.taxRate != null && ` (${taxInfo.taxRate}%)`} ={' '}
+                <span className="font-semibold text-ink/70">
+                  RM {finalTotal.toFixed(2)} final
+                </span>
+              </p>
+            )}
+          </div>
+        )}
 
         {/* Category — expenses and income only */}
         {form.transaction_type !== 'transfer' && (
@@ -527,16 +628,18 @@ export default function AddTransactionModal({
           </div>
         )}
 
-        {/* Title — required short label */}
+        {/* Title — required short label, with frequency-ranked
+            suggestions from the user's past transaction titles */}
         <div>
           <label htmlFor="tx-title" className="mb-1 block text-sm font-medium text-ink/80">
             Title
           </label>
-          <input
+          <SuggestionInput
             id="tx-title"
-            type="text"
+            ariaLabel="Title"
             value={form.title}
-            onChange={(e) => setField('title', e.target.value)}
+            onChange={(v) => setField('title', v)}
+            fetchSuggestions={suggestTitles}
             placeholder={
               form.transaction_type === 'income'
                 ? 'e.g. Monthly allowance'
@@ -544,7 +647,6 @@ export default function AddTransactionModal({
                   ? 'e.g. Top up eWallet'
                   : 'e.g. Lunch at mamak'
             }
-            className={inputClass}
           />
         </div>
 
@@ -601,19 +703,30 @@ export default function AddTransactionModal({
               <ul className="space-y-2">
                 {form.items.map((item, idx) => (
                   <li key={idx} className="flex items-center gap-2">
-                    <input
-                      type="text"
+                    <SuggestionInput
+                      id={`tx-item-name-${idx}`}
+                      ariaLabel={`Item ${idx + 1} name`}
                       value={item.name}
-                      aria-label={`Item ${idx + 1} name`}
-                      placeholder="Item name"
-                      onChange={(e) =>
+                      onChange={(v) =>
                         setForm((f) => {
                           const items = [...f.items]
-                          items[idx] = { ...items[idx], name: e.target.value }
+                          items[idx] = { ...items[idx], name: v }
                           return { ...f, items }
                         })
                       }
-                      className={`${inputClass} w-auto! min-w-0 flex-1`}
+                      // Picking a past item also fills its usual price
+                      onPick={(entry) => {
+                        if (entry.price != null) {
+                          setForm((f) => {
+                            const items = [...f.items]
+                            items[idx] = { ...items[idx], price: entry.price.toFixed(2) }
+                            return { ...f, items }
+                          })
+                        }
+                      }}
+                      fetchSuggestions={suggestItems}
+                      placeholder="Item name"
+                      inputClassName={`${inputClass} w-auto! min-w-0 flex-1`}
                     />
                     <input
                       type="number"
@@ -654,7 +767,7 @@ export default function AddTransactionModal({
         {/* Date & time */}
         {/* Date & time — merchant sits alongside for expenses only.
             Income/transfer have no merchant or receipt. */}
-        <div className={form.transaction_type === 'expense' ? 'grid grid-cols-2 gap-3' : ''}>
+        <div className={form.transaction_type === 'expense' ? 'grid grid-cols-1 gap-3 sm:grid-cols-2' : ''}>
           <div>
             <label htmlFor="tx-date" className="mb-1 block text-sm font-medium text-ink/80">
               Date & time
@@ -672,13 +785,13 @@ export default function AddTransactionModal({
               <label htmlFor="tx-merchant" className="mb-1 block text-sm font-medium text-ink/80">
                 Merchant (optional)
               </label>
-              <input
+              <SuggestionInput
                 id="tx-merchant"
-                type="text"
+                ariaLabel="Merchant"
                 value={form.merchant}
-                onChange={(e) => setField('merchant', e.target.value)}
+                onChange={(v) => setField('merchant', v)}
+                fetchSuggestions={suggestMerchants}
                 placeholder="Where you spent, e.g. KK Mart"
-                className={inputClass}
               />
             </div>
           )}

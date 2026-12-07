@@ -17,6 +17,7 @@ export default function Dropdown({
   align = 'left',
   minWidth = '8rem',
   buttonWidth,
+  buttonClassName,
 }) {
   const [open, setOpen] = useState(false)
   const [listPos, setListPos] = useState(null)
@@ -78,7 +79,7 @@ export default function Dropdown({
         aria-label={label}
         style={buttonWidth ? { width: buttonWidth } : undefined}
         onClick={() => setOpen((v) => !v)}
-        className="flex items-center justify-between gap-2 rounded-full border border-primary-light bg-white px-3 py-1.5 text-sm font-medium text-ink transition hover:border-primary"
+        className={`flex items-center justify-between gap-2 rounded-full border border-primary-light bg-white px-3 py-1.5 text-sm font-medium text-ink transition hover:border-primary ${buttonClassName ?? ''}`}
       >
         <span className="max-w-36 truncate">{selected?.label ?? 'Select…'}</span>
         <ChevronDown

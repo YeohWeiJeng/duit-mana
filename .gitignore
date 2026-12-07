@@ -35,5 +35,5 @@ TESTING_GUIDE.md
 # Notification listener feasibility test — isolated from the main app
 NotificationTesting/
 
-# Flutter companion app local env (contains Supabase keys)
-NotificationTesting/listener_app/dart_defines.env
+# Supabase CLI link state
+supabase/.temp

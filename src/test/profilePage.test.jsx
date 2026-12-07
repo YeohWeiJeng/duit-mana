@@ -61,6 +61,7 @@ vi.mock('../services/socialService', async (importOriginal) => {
     getUserPosts: vi.fn().mockResolvedValue({ data: [], error: null }),
     getRecentTransactionsForPost: vi.fn().mockResolvedValue({ data: [], error: null }),
     updatePost: vi.fn().mockResolvedValue({ data: null, error: null }),
+    setPostPhotos: vi.fn().mockResolvedValue({ data: null, error: null }),
     uploadPostImage: vi.fn().mockResolvedValue({ data: null, error: null }),
     deletePostImage: vi.fn().mockResolvedValue({ data: null, error: null }),
     extractStoragePathFromUrl: vi.fn(() => null),
@@ -77,8 +78,10 @@ import {
   getUserPosts,
   getRecentTransactionsForPost,
   updatePost,
+  setPostPhotos,
   deletePost,
   uploadPostImage,
+  deletePostImage,
 } from '../services/socialService'
 import { beforeEach } from 'vitest'
 beforeEach(() => {
@@ -106,6 +109,7 @@ function resetProfileData() {
       content: 'Meal-prepped for the whole week under RM 25. Cooking at home really is cheaper!',
       transaction_id: null, hide_amount: false, amount: null,
       image_url: 'https://example.supabase.co/storage/v1/object/public/post-images/u1/old.jpg',
+      photos: [{ storage_path: 'post-images/u1/old.jpg' }],
       like_count: 9, comment_count: 1, created_at: new Date().toISOString(),
     },
     {
@@ -255,7 +259,7 @@ describe('Profile page', () => {
     expect(screen.queryByRole('dialog', { name: 'Edit Post' })).not.toBeInTheDocument()
   })
 
-  it('editing a post can replace its photo through the edit modal', async () => {
+  it('editing a post can add photos and remove existing ones through the edit modal', async () => {
     URL.createObjectURL = vi.fn(() => 'blob:profile-1')
     URL.revokeObjectURL = vi.fn()
     const user = userEvent.setup()
@@ -264,25 +268,19 @@ describe('Profile page', () => {
     await user.click(screen.getAllByLabelText('Edit post')[0])
     const dialog = await screen.findByRole('dialog', { name: 'Edit Post' })
 
-    // Current photo preview + controls are present
-    expect(within(dialog).getByRole('img', { name: /current or pending photo/i })).toHaveAttribute(
-      'src',
-      'https://example.supabase.co/storage/v1/object/public/post-images/u1/old.jpg'
-    )
-    expect(within(dialog).getByRole('button', { name: 'Choose from Gallery' })).toBeInTheDocument()
-    expect(within(dialog).getByRole('button', { name: 'Retake Photo' })).toBeInTheDocument()
-    expect(within(dialog).getByRole('button', { name: 'Remove Photo' })).toBeInTheDocument()
+    // Current gallery thumbnail + multi-photo controls are present
+    expect(within(dialog).getByRole('img', { name: /current photo 1/i })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Add from Gallery' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Take Photo' })).toBeInTheDocument()
 
-    // Pick a new photo → preview swaps + hint updates
+    // Mark the existing photo for removal and add a new one
+    await user.click(within(dialog).getByRole('button', { name: 'Remove photo 1' }))
+    expect(await within(dialog).findByText(/1 photo will be removed when you save changes/i)).toBeInTheDocument()
     const file = new File(['new-bytes'], 'new.jpg', { type: 'image/jpeg' })
-    await user.upload(within(dialog).getByLabelText('Choose photo from gallery'), file)
-    expect(await within(dialog).findByText(/new photo selected — save changes to apply\./i)).toBeInTheDocument()
-    expect(within(dialog).getByRole('img', { name: /current or pending photo/i })).toHaveAttribute(
-      'src',
-      'blob:profile-1'
-    )
+    await user.upload(within(dialog).getByLabelText('Choose photo from gallery'), [file])
+    expect(await within(dialog).findByRole('img', { name: /new photo 1/i })).toBeInTheDocument()
 
-    // Save → confirm → upload + updatePost with the new imageUrl
+    // Save → confirm → upload + updatePost + setPostPhotos with the new gallery
     uploadPostImage.mockResolvedValueOnce({
       data: {
         publicUrl: 'https://example.supabase.co/storage/v1/object/public/post-images/u1/new.jpg',
@@ -295,9 +293,15 @@ describe('Profile page', () => {
     await user.click(within(confirm).getByRole('button', { name: 'Save Changes' }))
 
     expect(uploadPostImage).toHaveBeenCalled()
+    // Gallery: old removed, new appended (bucket-prefixed)
+    expect(setPostPhotos).toHaveBeenCalledWith('mp-1', MOCK_USER.id, [
+      'post-images/u1/new.jpg',
+    ])
     expect(updatePost).toHaveBeenCalledWith('mp-1', MOCK_USER.id, expect.objectContaining({
       imageUrl: 'https://example.supabase.co/storage/v1/object/public/post-images/u1/new.jpg',
     }))
+    // The removed photo's file is deleted from Storage
+    expect(deletePostImage).toHaveBeenCalledWith('u1/old.jpg')
     expect(await screen.findByText(/post updated/i)).toBeInTheDocument()
   })
 

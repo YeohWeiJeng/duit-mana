@@ -19,9 +19,9 @@ import {
   getRecentTransactionsForPost,
   createPost,
   updatePost,
+  setPostPhotos,
   uploadPostImage,
   deletePostImage,
-  extractStoragePathFromUrl,
   togglePostLike,
   getPostComments,
   addPostComment,
@@ -34,6 +34,8 @@ import { formatCurrency } from '../../utils/formatCurrency'
 const ME = mockProfile[0]
 
 const RECENT_LIMIT = 5
+// Max photos per post (composer + Edit Photos modal share the cap)
+const MAX_POST_PHOTOS = 10
 
 function timeAgo(iso) {
   const seconds = Math.floor((Date.now() - new Date(iso).getTime()) / 1000)
@@ -287,79 +289,89 @@ function PostGalleryImage({ pathOrUrl, index, total, authorName, failedIds, onFa
   )
 }
 
-/** Author-only modal for changing or removing a post's photo. The parent
-    runs the upload + updatePost + refresh behind the confirm dialog's
+/** Author-only modal for managing a post's photos (multi-photo): add new
+    ones via gallery/camera and remove existing ones. The parent runs the
+    upload + gallery rewrite + refresh behind the confirm dialog's
     spinner and reports success via toast. */
 function EditPhotoModal({
   open,
   onClose,
   post,
-  onSaveRequest, // (change: {file: File|null, previewUrl: string|null}) => void
+  onSaveRequest, // (change: {files: File[], previews: string[], removedPaths: string[]}) => void
 }) {
   const [photoError, setPhotoError] = useState(null)
-  const [pendingFile, setPendingFile] = useState(null)
-  const [pendingPreview, setPendingPreview] = useState(null) // null = keep current
-  // pendingPreview: null = keep current photo, '' = remove it, else = blob URL
-  const removeRequested = pendingPreview === '' && !!post.image_url
-  // While a removal is pending, still show the current photo (the hint
-  // explains it will be removed on Save).
-  const previewSrc =
-    pendingPreview === null || pendingPreview === '' ? post.image_url : pendingPreview
+  // Pending NEW photos: [{file, previewUrl}]; removed EXISTING paths.
+  const [pending, setPending] = useState([])
+  const [removedPaths, setRemovedPaths] = useState([])
+  const modalStateRef = useRef({ pending: [], removedPaths: [] })
+  useEffect(() => {
+    modalStateRef.current = { pending, removedPaths }
+  }, [pending, removedPaths])
+  useEffect(() => {
+    return () => {
+      modalStateRef.current.pending.forEach((p) => URL.revokeObjectURL(p.previewUrl))
+    }
+  }, [])
   const galleryInputRef = useRef(null)
   const cameraInputRef = useRef(null)
 
-  useEffect(() => {
-    return () => {
-      if (pendingPreview && pendingPreview.startsWith('blob:')) {
-        URL.revokeObjectURL(pendingPreview)
-      }
-    }
-  }, [pendingPreview])
+  const existingPaths = (post.photos ?? []).map((p) => p.storage_path ?? p)
+  const keptCount = existingPaths.length - removedPaths.length
 
-  // Reset the pending change when the modal closes (event-driven, not an
-  // effect reacting to `open`, to avoid cascading renders).
   function handleClose() {
-    if (pendingPreview && pendingPreview.startsWith('blob:')) {
-      URL.revokeObjectURL(pendingPreview)
-    }
-    setPendingFile(null)
-    setPendingPreview(null)
+    modalStateRef.current.pending.forEach((p) => URL.revokeObjectURL(p.previewUrl))
+    setPending([])
+    setRemovedPaths([])
     setPhotoError(null)
     onClose?.()
   }
 
-  function selectPhoto(file) {
+  function selectPhotos(fileList) {
     setPhotoError(null)
-    if (!file) return
-    if (!file.type || (!file.type.startsWith('image/') && !/\.(heic|heif)$/i.test(file.name))) {
-      setPhotoError('Please choose an image file (JPG, PNG, GIF or WebP).')
-      return
+    const files = Array.from(fileList ?? [])
+    if (files.length === 0) return
+    const accepted = []
+    let rejectedMessage = null
+    for (const file of files) {
+      if (!file.type || (!file.type.startsWith('image/') && !/\.(heic|heif)$/i.test(file.name))) {
+        rejectedMessage = 'Please choose image files (JPG, PNG, GIF or WebP).'
+        continue
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        rejectedMessage = 'Each photo must be 10 MB or smaller.'
+        continue
+      }
+      if (keptCount + pending.length + accepted.length >= MAX_POST_PHOTOS) {
+        rejectedMessage = `A post can have up to ${MAX_POST_PHOTOS} photos.`
+        break
+      }
+      accepted.push({ file, previewUrl: URL.createObjectURL(file) })
     }
-    if (file.size > 10 * 1024 * 1024) {
-      setPhotoError('Photo must be 10 MB or smaller.')
-      return
-    }
-    if (pendingPreview && pendingPreview.startsWith('blob:')) {
-      URL.revokeObjectURL(pendingPreview)
-    }
-    setPendingFile(file)
-    setPendingPreview(URL.createObjectURL(file))
-  }
-
-  function clearPending() {
-    if (pendingPreview && pendingPreview.startsWith('blob:')) {
-      URL.revokeObjectURL(pendingPreview)
-    }
-    setPendingFile(null)
-    setPendingPreview(null) // back to "keep current"
+    if (accepted.length > 0) setPending((prev) => [...prev, ...accepted])
+    if (rejectedMessage) setPhotoError(rejectedMessage)
     if (galleryInputRef.current) galleryInputRef.current.value = ''
     if (cameraInputRef.current) cameraInputRef.current.value = ''
   }
 
-  const hasChange = removeRequested || pendingFile !== null
+  function removePending(index) {
+    setPending((prev) => {
+      URL.revokeObjectURL(prev[index].previewUrl)
+      return prev.filter((_, i) => i !== index)
+    })
+    if (galleryInputRef.current) galleryInputRef.current.value = ''
+    if (cameraInputRef.current) cameraInputRef.current.value = ''
+  }
+
+  function toggleRemoveExisting(path) {
+    setRemovedPaths((prev) =>
+      prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path]
+    )
+  }
+
+  const hasChange = pending.length > 0 || removedPaths.length > 0
 
   return (
-    <Modal open={open} onClose={handleClose} title="Edit Photo" maxWidth="max-w-md">
+    <Modal open={open} onClose={handleClose} title="Edit Photos" maxWidth="max-w-md">
       <div className="space-y-4">
         {photoError && (
           <p role="alert" className="rounded-xl bg-expense/10 px-3 py-2 text-xs text-expense">
@@ -367,87 +379,113 @@ function EditPhotoModal({
           </p>
         )}
 
-        {previewSrc ? (
+        {existingPaths.length > 0 ? (
           <div className="space-y-2">
-            <div className="relative overflow-hidden rounded-2xl border border-primary-light">
-              <img src={previewSrc} alt="Current or pending photo" className="max-h-64 w-full object-cover" />
-              {pendingFile && pendingPreview && (
-                <button
-                  type="button"
-                  aria-label="Clear pending photo"
-                  onClick={clearPending}
-                  className="absolute right-2 top-2 flex h-9 w-9 items-center justify-center rounded-full bg-ink/60 text-white backdrop-blur transition hover:bg-ink/80"
-                >
-                  <X size={18} />
-                </button>
-              )}
-            </div>
+            <p className="text-sm font-medium text-ink/80">
+              Current photos ({keptCount} of {existingPaths.length} kept)
+            </p>
+            <ul
+              aria-label="Current post photos"
+              className="grid grid-cols-3 gap-2"
+            >
+              {existingPaths.map((path, i) => {
+                const removed = removedPaths.includes(path)
+                return (
+                  <li
+                    key={path}
+                    className={`relative overflow-hidden rounded-xl border transition ${
+                      removed ? 'border-expense/50 opacity-40' : 'border-primary-light'
+                    }`}
+                  >
+                    <CurrentPostPhoto path={path} index={i} />
+                    <button
+                      type="button"
+                      aria-label={removed ? `Keep photo ${i + 1}` : `Remove photo ${i + 1}`}
+                      aria-pressed={removed}
+                      onClick={() => toggleRemoveExisting(path)}
+                      className={`absolute right-1 top-1 flex h-7 w-7 items-center justify-center rounded-full text-white backdrop-blur transition ${
+                        removed ? 'bg-primary/80' : 'bg-ink/60 hover:bg-expense'
+                      }`}
+                    >
+                      {removed ? <Check size={14} /> : <X size={14} />}
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
             <p className="text-xs text-ink/50">
-              {removeRequested
-                ? 'Photo will be removed when you Save.'
-                : pendingFile
-                  ? 'New photo selected — Save to apply.'
-                  : 'Current photo — pick a new one below or remove it.'}
+              Tap a photo's × to mark it for removal (Save applies it). Removed photos are deleted from storage too.
             </p>
           </div>
         ) : (
-          <p className="text-sm text-ink/50">This post has no photo yet — add one below.</p>
+          <p className="text-sm text-ink/50">This post has no photos yet — add some below.</p>
         )}
 
-        <div className="flex flex-wrap gap-2">
-          <Button
-            type="button"
-            variant="secondary"
-            className="flex-1"
-            onClick={() => galleryInputRef.current?.click()}
-          >
-            <ImagePlus size={16} />
-            Choose from Gallery
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            className="flex-1"
-            onClick={() => cameraInputRef.current?.click()}
-          >
-            <Camera size={16} />
-            Retake Photo
-          </Button>
-          {post.image_url && (
+        {pending.length > 0 && (
+          <ul aria-label="New photos to add" className="grid grid-cols-3 gap-2">
+            {pending.map((p, i) => (
+              <li
+                key={p.previewUrl}
+                className="relative overflow-hidden rounded-xl border border-primary/40"
+              >
+                <img
+                  src={p.previewUrl}
+                  alt={`New photo ${i + 1}`}
+                  className="aspect-square w-full object-cover"
+                />
+                <button
+                  type="button"
+                  aria-label={`Remove new photo ${i + 1}`}
+                  onClick={() => removePending(i)}
+                  className="absolute right-1 top-1 flex h-7 w-7 items-center justify-center rounded-full bg-ink/60 text-white backdrop-blur transition hover:bg-ink/80"
+                >
+                  <X size={14} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {keptCount + pending.length < MAX_POST_PHOTOS && (
+          <div className="flex flex-wrap gap-2">
             <Button
               type="button"
               variant="secondary"
               className="flex-1"
-              onClick={() => {
-                if (pendingPreview && pendingPreview.startsWith('blob:')) {
-                  URL.revokeObjectURL(pendingPreview)
-                }
-                setPendingFile(null)
-                setPendingPreview('') // "" marks removal (null = keep)
-              }}
+              onClick={() => galleryInputRef.current?.click()}
             >
-              <X size={16} />
-              Remove Photo
+              <ImagePlus size={16} />
+              Add from Gallery
             </Button>
-          )}
-          <input
-            ref={galleryInputRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            aria-label="Choose photo from gallery"
-            onChange={(e) => selectPhoto(e.target.files?.[0])}
-          />
-          <input
-            ref={cameraInputRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            className="hidden"
-            aria-label="Take a photo"
-            onChange={(e) => selectPhoto(e.target.files?.[0])}
-          />
-        </div>
+            <Button
+              type="button"
+              variant="secondary"
+              className="flex-1"
+              onClick={() => cameraInputRef.current?.click()}
+            >
+              <Camera size={16} />
+              Take Photo
+            </Button>
+            <input
+              ref={galleryInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              className="hidden"
+              aria-label="Choose photo from gallery"
+              onChange={(e) => selectPhotos(e.target.files)}
+            />
+            <input
+              ref={cameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+              aria-label="Take a photo"
+              onChange={(e) => selectPhotos(e.target.files)}
+            />
+          </div>
+        )}
 
         <div className="flex gap-2 pt-1">
           <Button type="button" variant="secondary" className="flex-1" onClick={handleClose}>
@@ -457,13 +495,53 @@ function EditPhotoModal({
             type="button"
             className="flex-1"
             disabled={!hasChange}
-            onClick={() => onSaveRequest({ file: pendingFile, previewUrl: pendingPreview })}
+            onClick={() =>
+              onSaveRequest({
+                files: pending.map((p) => p.file),
+                previews: pending.map((p) => p.previewUrl),
+                removedPaths,
+              })
+            }
           >
             Save
           </Button>
         </div>
       </div>
     </Modal>
+  )
+}
+
+/** Renders one EXISTING post photo (signed from its storage path) inside
+    the Edit Photos modal. Falls back to a placeholder when signing fails. */
+function CurrentPostPhoto({ path, index }) {
+  const isPath = path.startsWith('post-images/')
+  const [url, setUrl] = useState(isPath ? null : path)
+  useEffect(() => {
+    if (!isPath) return
+    let cancelled = false
+    import('../../services/socialService').then(({ getPostPhotoUrl }) =>
+      getPostPhotoUrl(path)
+    ).then((signed) => {
+      if (!cancelled) setUrl(signed)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [isPath, path])
+
+  if (!url) {
+    return (
+      <div className="aspect-square flex items-center justify-center bg-primary-light/25 text-[10px] text-ink/50">
+        Photo {index + 1}
+      </div>
+    )
+  }
+  return (
+    <img
+      src={url}
+      alt={`Current photo ${index + 1}`}
+      className="aspect-square w-full object-cover"
+    />
   )
 }
 
@@ -488,7 +566,7 @@ function PostCard({ post, currentUserId, highlighted, onCommentAdded, onPhotoCha
   // Author-only photo editing (Pass 2 #2)
   const isAuthor = !!currentUserId && post.author_id === currentUserId
   const [editPhotoOpen, setEditPhotoOpen] = useState(false)
-  const [photoConfirm, setPhotoConfirm] = useState(null) // pending {file, previewUrl}
+  const [photoConfirm, setPhotoConfirm] = useState(null) // pending {files, previews, removedPaths}
   const [photoBusy, setPhotoBusy] = useState(false)
   const [photoError, setPhotoError] = useState(null)
 
@@ -496,25 +574,42 @@ function PostCard({ post, currentUserId, highlighted, onCommentAdded, onPhotoCha
     setPhotoBusy(true)
     setPhotoError(null)
     const change = photoConfirm
+    const newFiles = change.files ?? (change.file ? [change.file] : [])
+    const removedPaths = change.removedPaths ?? []
 
-    // Replace/add: upload the new file first
-    let newUrl = undefined
-    let uploadedPath = null
-    if (change.file) {
-      const { data, error: uploadError } = await uploadPostImage(currentUserId, change.file)
-      // Abort on ANY failure or malformed result — never drop the photo
-      // silently.
+    // Upload new photos first. ANY failure aborts — already-uploaded
+    // files are cleaned up so nothing is orphaned in Storage.
+    const uploaded = [] // {publicUrl, path}
+    for (const file of newFiles) {
+      const { data, error: uploadError } = await uploadPostImage(currentUserId, file)
       if (uploadError || !data?.publicUrl) {
+        for (const u of uploaded) await deletePostImage(u.path)
         if (data?.path) await deletePostImage(data.path)
         setPhotoBusy(false)
         setPhotoError(uploadError ?? { message: 'Photo upload failed — please try again.' })
         setPhotoConfirm(null)
         return
       }
-      newUrl = data.publicUrl
-      uploadedPath = data.path
-    } else if (change.previewUrl === '') {
-      newUrl = null // explicit removal
+      uploaded.push(data)
+    }
+
+    // Rewrite the gallery: keep existing minus removed, append new paths
+    // (bucket-prefixed so the feed can sign them).
+    const kept = (post.photos ?? [])
+      .map((p) => p.storage_path ?? p)
+      .filter((p) => !removedPaths.includes(p))
+    const nextPaths = [...kept, ...uploaded.map((u) => `post-images/${u.path}`)]
+
+    // Primary image: keep the existing image_url if the first gallery
+    // slot is unchanged; otherwise point it at the new first photo (or
+    // clear it when the gallery became empty).
+    let newUrl
+    if (nextPaths.length === 0) {
+      newUrl = null
+    } else {
+      const firstOld = (post.photos ?? [])[0]?.storage_path
+      newUrl =
+        nextPaths[0] === firstOld ? post.image_url : uploaded[0]?.publicUrl ?? post.image_url
     }
 
     const { error } = await updatePost(post.id, currentUserId, {
@@ -524,23 +619,34 @@ function PostCard({ post, currentUserId, highlighted, onCommentAdded, onPhotoCha
       imageUrl: newUrl,
     })
     if (error) {
-      if (uploadedPath) await deletePostImage(uploadedPath) // no orphans
+      for (const u of uploaded) await deletePostImage(u.path) // no orphans
       setPhotoBusy(false)
       setPhotoError(error)
       setPhotoConfirm(null)
       return
     }
 
-    // The DB row is updated — best-effort delete the replaced old file
-    if (change.previewUrl !== null && post.image_url) {
-      const oldPath = extractStoragePathFromUrl(post.image_url)
-      if (oldPath) await deletePostImage(oldPath)
+    // Gallery rows + Storage cleanup for removed photos
+    const { error: galleryError } = await setPostPhotos(post.id, currentUserId, nextPaths)
+    if (galleryError) {
+      for (const u of uploaded) await deletePostImage(u.path)
+      setPhotoBusy(false)
+      setPhotoError(galleryError)
+      setPhotoConfirm(null)
+      return
+    }
+    for (const p of removedPaths) {
+      await deletePostImage(p.replace(/^post-images\//, ''))
     }
 
     setPhotoBusy(false)
     setPhotoConfirm(null)
     setEditPhotoOpen(false)
-    onPhotoChanged?.(newUrl === null ? 'Post photo removed' : 'Post photo updated')
+    onPhotoChanged?.(
+      nextPaths.length === 0
+        ? 'Post photos removed'
+        : `Post photos updated (${nextPaths.length} total)`
+    )
   }
 
   async function toggleComments() {
@@ -766,14 +872,22 @@ function PostCard({ post, currentUserId, highlighted, onCommentAdded, onPhotoCha
           />
           <ConfirmDialog
             open={!!photoConfirm}
-            variant={photoConfirm?.previewUrl === '' ? 'danger' : 'positive'}
-            title={photoConfirm?.previewUrl === '' ? 'Remove this photo?' : 'Update this post\u2019s photo?'}
-            message={
-              photoConfirm?.previewUrl === ''
-                ? 'The photo will be removed from the post. This cannot be undone.'
-                : 'The new photo will replace the current one on the post.'
+            variant={photoConfirm?.removedPaths?.length > 0 ? 'danger' : 'positive'}
+            title={
+              photoConfirm?.removedPaths?.length > 0
+                ? 'Update this post\u2019s photos?'
+                : 'Update this post\u2019s photo?'
             }
-            confirmLabel={photoConfirm?.previewUrl === '' ? 'Remove Photo' : 'Save Photo'}
+            message={
+              photoConfirm?.removedPaths?.length > 0
+                ? `The marked photos will be removed from the post. This cannot be undone.${
+                    photoConfirm?.files?.length
+                      ? ` ${photoConfirm.files.length} new photo${photoConfirm.files.length === 1 ? '' : 's'} will be added.`
+                      : ''
+                  }`
+                : 'New photos will be added to the post.'
+            }
+            confirmLabel="Save Photo"
             onConfirm={savePhotoChange}
             onClose={() => {
               if (!photoBusy) setPhotoConfirm(null)
@@ -817,44 +931,60 @@ function NewPostModal({
   )
   const [txQuery, setTxQuery] = useState('')
 
-  // Photo attachment: the File object plus a preview object-URL. The URL
-  // is revoked on removal/unmount so the browser can free the memory.
-  const [photo, setPhoto] = useState(null)
+  // Photo attachments: one entry per File with a preview object-URL. The
+  // URLs are revoked on removal/unmount so the browser can free memory.
+  const [photos, setPhotos] = useState([])
+  const photosRef = useRef(photos)
+  useEffect(() => {
+    photosRef.current = photos
+  }, [photos])
   // Photos from the attached transaction: URLs fetched when a transaction
   // is picked; the user chooses whether to include them in the post.
   const [txPhotos, setTxPhotos] = useState([])
   const [includeTxPhotos, setIncludeTxPhotos] = useState(true)
   const [photoError, setPhotoError] = useState(null)
-  const [photoPreview, setPhotoPreview] = useState(null)
   const galleryInputRef = useRef(null)
   const cameraInputRef = useRef(null)
 
   useEffect(() => {
     return () => {
-      if (photoPreview) URL.revokeObjectURL(photoPreview)
+      photosRef.current.forEach((p) => URL.revokeObjectURL(p.previewUrl))
     }
-  }, [photoPreview])
+  }, [])
 
-  function selectPhoto(file) {
+  function selectPhotos(fileList) {
     setPhotoError(null)
-    if (!file) return
-    if (!file.type || !file.type.startsWith('image/')) {
-      setPhotoError('Please choose an image file (JPG, PNG, GIF or WebP).')
-      return
+    const files = Array.from(fileList ?? [])
+    if (files.length === 0) return
+    const accepted = []
+    let rejectedMessage = null
+    for (const file of files) {
+      if (!file.type || !file.type.startsWith('image/')) {
+        rejectedMessage = 'Please choose image files (JPG, PNG, GIF or WebP).'
+        continue
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        rejectedMessage = 'Each photo must be 10 MB or smaller.'
+        continue
+      }
+      if (photos.length + accepted.length >= MAX_POST_PHOTOS) {
+        rejectedMessage = `You can attach up to ${MAX_POST_PHOTOS} photos.`
+        break
+      }
+      accepted.push({ file, previewUrl: URL.createObjectURL(file) })
     }
-    if (file.size > 10 * 1024 * 1024) {
-      setPhotoError('Photo must be 10 MB or smaller.')
-      return
-    }
-    if (photoPreview) URL.revokeObjectURL(photoPreview)
-    setPhoto(file)
-    setPhotoPreview(URL.createObjectURL(file))
+    if (accepted.length > 0) setPhotos((prev) => [...prev, ...accepted])
+    if (rejectedMessage) setPhotoError(rejectedMessage)
+    // Reset the hidden inputs so picking the same file again re-fires change
+    if (galleryInputRef.current) galleryInputRef.current.value = ''
+    if (cameraInputRef.current) cameraInputRef.current.value = ''
   }
 
-  function removePhoto() {
-    if (photoPreview) URL.revokeObjectURL(photoPreview)
-    setPhoto(null)
-    setPhotoPreview(null)
+  function removePhoto(index) {
+    setPhotos((prev) => {
+      URL.revokeObjectURL(prev[index].previewUrl)
+      return prev.filter((_, i) => i !== index)
+    })
     // Reset the hidden inputs so picking the same file again re-fires change
     if (galleryInputRef.current) galleryInputRef.current.value = ''
     if (cameraInputRef.current) cameraInputRef.current.value = ''
@@ -920,7 +1050,7 @@ function NewPostModal({
       content: content.trim(),
       transactionId: attached?.id ?? null,
       hideAmount: !!attached && hideAmount,
-      photo: photo ?? null,
+      photos: photos.map((p) => p.file),
       includeTxPhotos: !!attached && includeTxPhotos,
       // Snapshot of the attached transaction's display fields (migration
       // 026) so friends can see them without touching private tables
@@ -966,59 +1096,47 @@ function NewPostModal({
           />
         </div>
 
-        {/* Photo attachment: gallery picker or camera capture, with a
-            preview and a Remove button. Hidden inputs triggered by styled
-            buttons (native file inputs can't be styled reliably). */}
+        {/* Photo attachments: gallery picker (multi-select) or camera
+            capture, with a thumbnail grid and per-photo Remove. Hidden
+            inputs triggered by styled buttons (native file inputs can't
+            be styled reliably). */}
         <div>
           <p id="post-photo-label" className="mb-1 text-sm font-medium text-ink/80">
-            Add a photo (optional)
+            Add photos (optional, up to {MAX_POST_PHOTOS})
           </p>
           {photoError && (
             <p role="alert" className="mb-2 rounded-xl bg-expense/10 px-3 py-2 text-xs text-expense">
               {photoError}
             </p>
           )}
-          {photoPreview ? (
-            <div className="space-y-2">
-              <div className="relative overflow-hidden rounded-2xl border border-primary-light">
-                <img
-                  src={photoPreview}
-                  alt="Photo to attach"
-                  className="max-h-64 w-full object-cover"
-                />
-                <button
-                  type="button"
-                  aria-label="Remove photo"
-                  onClick={removePhoto}
-                  className="absolute right-2 top-2 flex h-9 w-9 items-center justify-center rounded-full bg-ink/60 text-white backdrop-blur transition hover:bg-ink/80"
+          {photos.length > 0 && (
+            <ul
+              aria-label="Photos to attach"
+              className="mb-2 grid grid-cols-3 gap-2"
+            >
+              {photos.map((p, i) => (
+                <li
+                  key={p.previewUrl}
+                  className="relative overflow-hidden rounded-xl border border-primary-light"
                 >
-                  <X size={18} />
-                </button>
-              </div>
-              {/* Swap controls stay visible next to the preview so the
-                  photo can be replaced or retaken in one tap. */}
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  className="flex-1"
-                  onClick={() => galleryInputRef.current?.click()}
-                >
-                  <ImagePlus size={16} />
-                  Choose from Gallery
-                </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  className="flex-1"
-                  onClick={() => cameraInputRef.current?.click()}
-                >
-                  <Camera size={16} />
-                  Retake Photo
-                </Button>
-              </div>
-            </div>
-          ) : (
+                  <img
+                    src={p.previewUrl}
+                    alt={`Photo ${i + 1} to attach`}
+                    className="aspect-square w-full object-cover"
+                  />
+                  <button
+                    type="button"
+                    aria-label={`Remove photo ${i + 1}`}
+                    onClick={() => removePhoto(i)}
+                    className="absolute right-1 top-1 flex h-7 w-7 items-center justify-center rounded-full bg-ink/60 text-white backdrop-blur transition hover:bg-ink/80"
+                  >
+                    <X size={14} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {photos.length < MAX_POST_PHOTOS && (
             <div className="flex gap-2">
               <Button
                 type="button"
@@ -1027,7 +1145,7 @@ function NewPostModal({
                 onClick={() => galleryInputRef.current?.click()}
               >
                 <ImagePlus size={16} />
-                Gallery
+                {photos.length > 0 ? 'Add from Gallery' : 'Gallery'}
               </Button>
               <Button
                 type="button"
@@ -1036,19 +1154,20 @@ function NewPostModal({
                 onClick={() => cameraInputRef.current?.click()}
               >
                 <Camera size={16} />
-                Take Photo
+                {photos.length > 0 ? 'Take Another Photo' : 'Take Photo'}
               </Button>
             </div>
           )}
           {/* Hidden file inputs live outside the conditional so the refs
-              stay valid whether or not a preview is showing. */}
+              stay valid whether or not previews are showing. */}
           <input
             ref={galleryInputRef}
             type="file"
             accept="image/*"
+            multiple
             className="hidden"
             aria-label="Choose photo from gallery"
-            onChange={(e) => selectPhoto(e.target.files?.[0])}
+            onChange={(e) => selectPhotos(e.target.files)}
           />
           <input
             ref={cameraInputRef}
@@ -1057,7 +1176,7 @@ function NewPostModal({
             capture="environment"
             className="hidden"
             aria-label="Take a photo"
-            onChange={(e) => selectPhoto(e.target.files?.[0])}
+            onChange={(e) => selectPhotos(e.target.files)}
           />
         </div>
 
@@ -1318,21 +1437,30 @@ export default function Community() {
     setComposerError(null)
 
     let imageUrl = null
-    let uploadedPath = null
-    if (draft.photo) {
-      const { data, error: uploadError } = await uploadPostImage(user.id, draft.photo)
+    let firstPath = null
+    const extraPaths = []
+    const draftPhotos = draft.photos ?? (draft.photo ? [draft.photo] : [])
+    for (const photoFile of draftPhotos) {
+      const { data, error: uploadError } = await uploadPostImage(user.id, photoFile)
       // ANY upload failure (or a malformed result) aborts the publish —
-      // a post with an attached photo must NEVER be silently published
-      // photoless.
+      // a post with attached photos must NEVER be silently published
+      // photoless. Already-uploaded files are cleaned up too.
       if (uploadError || !data?.publicUrl) {
-        if (data?.path) await deletePostImage(data.path) // no orphan file
+        if (firstPath) await deletePostImage(firstPath)
+        for (const p of extraPaths) await deletePostImage(p) // no orphan files
+        if (data?.path) await deletePostImage(data.path)
         setPosting(false)
         setComposerError(uploadError ?? { message: 'Photo upload failed — please try again.' })
         setDraft(null)
         return
       }
-      imageUrl = data.publicUrl
-      uploadedPath = data.path
+      // First photo is the primary (image_url); the rest join the gallery.
+      if (imageUrl === null) {
+        imageUrl = data.publicUrl
+        firstPath = data.path
+      } else {
+        extraPaths.push(data.path)
+      }
     }
 
     // Include the attached transaction's photos (copied into post-images
@@ -1353,16 +1481,22 @@ export default function Community() {
     const primaryUrl = imageUrl ?? txPhotoUrls[0] ?? null
     const extraUrls =
       imageUrl != null ? txPhotoUrls : txPhotoUrls.slice(1)
+    // Directly uploaded photos beyond the first: raw storage paths must
+    // carry the bucket prefix or the feed can't resolve them into signed
+    // URLs (createPost derives 'post-images/' paths only from URLs).
+    const directPaths =
+      imageUrl != null ? extraPaths.map((p) => `post-images/${p}`) : []
     const { error } = await createPost(user.id, {
       content: draft.content,
       transactionId: draft.transactionId,
       hideAmount: draft.hideAmount,
       imageUrl: primaryUrl,
-      photoPaths: extraUrls,
+      photoPaths: [...directPaths, ...extraUrls],
       snapshot: draft.snapshot,
     })
     if (error) {
-      if (uploadedPath) await deletePostImage(uploadedPath) // no orphans
+      if (firstPath) await deletePostImage(firstPath)
+      for (const p of extraPaths) await deletePostImage(p) // no orphans
       setPosting(false)
       setComposerError(error) // draft stays in the modal for retry
       setDraft(null)

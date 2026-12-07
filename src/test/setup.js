@@ -33,7 +33,8 @@ function makeQueryMock() {
   const promise = Promise.resolve({ data: [], error: null })
   const builder = {}
   const chain = [
-    'select', 'eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'like', 'ilike',
+    'select', 'insert', 'update', 'upsert', 'delete',
+    'eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'like', 'ilike',
     'is', 'in', 'contains', 'order', 'limit', 'range', 'single',
     'maybeSingle', 'textSearch', 'or', 'not', 'match', 'returns',
   ]
@@ -66,6 +67,19 @@ vi.mock('../lib/supabaseClient', () => {
         from: vi.fn(() => ({
           upload: vi.fn().mockResolvedValue({ data: {}, error: null }),
           getPublicUrl: vi.fn(() => ({ data: { publicUrl: '' } })),
+          remove: vi.fn().mockResolvedValue({ data: [], error: null }),
+          download: vi.fn().mockResolvedValue({ data: null, error: null }),
+          createSignedUrl: vi.fn(async (path) => ({
+            data: { signedUrl: path ? `https://signed.example/${path}` : null },
+            error: null,
+          })),
+          createSignedUrls: vi.fn(async (paths = []) => ({
+            data: paths.map((path) => ({
+              path,
+              signedUrl: `https://signed.example/${path}`,
+            })),
+            error: null,
+          })),
         })),
       },
     },
