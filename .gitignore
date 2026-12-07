@@ -31,3 +31,6 @@ dist-ssr
 # Team-internal docs not meant for the repo
 planning/
 TESTING_GUIDE.md
+
+# Supabase CLI link state
+supabase/.temp

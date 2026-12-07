@@ -272,6 +272,7 @@ export default function ReceiptScan() {
         items: result.items ?? [],
         suggestedCategory: result.suggestedCategory,
         confidence: result.confidence,
+        source: result.source ?? 'local-ocr',
         category_id: suggestedCategoryId(result.suggestedCategory),
         account_id: preferredAccountId(),
         receiptFile: file,
@@ -285,17 +286,24 @@ export default function ReceiptScan() {
 
   function handleUpload(e) {
     const file = e.target.files?.[0]
-    if (!file) return
+    if (!file || !isReceiptImage(file)) return
     runOcr(file)
     // Allow re-picking the same file from the hidden input
     e.target.value = ''
+  }
+
+  // HEIC/HEIF photos (iOS default) often arrive with an empty MIME type
+  // from drag-and-drop, so the extension is trusted as a fallback.
+  function isReceiptImage(file) {
+    if (!file) return false
+    return file.type.startsWith('image/') || /\.hei[cf]$/i.test(file.name)
   }
 
   function handleDrop(e) {
     e.preventDefault()
     setDragActive(false)
     const file = e.dataTransfer?.files?.[0]
-    if (file && file.type.startsWith('image/')) runOcr(file)
+    if (isReceiptImage(file)) runOcr(file)
   }
 
   function reset() {
@@ -413,12 +421,12 @@ export default function ReceiptScan() {
                   Tap to upload a receipt
                 </span>
                 <span className="text-xs text-ink/50">
-                  JPG or PNG — scanned privately on your device
+                  JPG, PNG or HEIC — scanned with AI, with on-device fallback
                 </span>
                 <input
                   id="receipt-upload"
                   type="file"
-                  accept="image/*"
+                  accept="image/*,.heic,.heif"
                   className="sr-only"
                   onChange={handleUpload}
                 />
@@ -755,7 +763,18 @@ function ExtractionForm({
         </span>
       </div>
       <p className="mt-1 text-xs text-ink/50">
-        Check everything below and fix anything the scanner got wrong.
+        {extraction.source === 'ai-vision' ? (
+          <>
+            Scanned with <span className="font-medium text-ink/60">AI Vision</span> — check anything
+            the scanner got wrong.
+          </>
+        ) : (
+          <>
+            Scanned with <span className="font-medium text-ink/60">local OCR fallback</span> — check
+            anything the scanner got wrong. If you were online, the Edge Function deployment or
+            Gemini API key may need attention.
+          </>
+        )}
       </p>
 
       <form

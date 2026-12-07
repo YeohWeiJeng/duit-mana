@@ -1,10 +1,11 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import {
   extractTotal,
   extractDate,
   extractMerchant,
   extractItems,
   suggestCategory,
+  extractReceipt,
 } from '../services/receiptOcr'
 
 // A realistic Malaysian mamak receipt (uppercased, spaced like thermal prints)
@@ -113,5 +114,137 @@ describe('suggestCategory', () => {
   })
   it('defaults to Others when nothing matches', () => {
     expect(suggestCategory('RANDOM WIDGET SUPPLY COMPANY')).toBe('Others')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Fixed parser edge cases
+// ---------------------------------------------------------------------------
+
+describe('extractTotal edge cases', () => {
+  it('reads "Total: RM12.50"', () => {
+    expect(extractTotal('Total: RM12.50')).toBe(12.5)
+  })
+  it('takes the last decimal amount on "TOTAL 2 ITEMS RM 18.50"', () => {
+    expect(extractTotal('TOTAL 2 ITEMS RM 18.50')).toBe(18.5)
+  })
+})
+
+describe('extractMerchant edge cases', () => {
+  it('keeps Malaysian business headers containing SDN BHD', () => {
+    expect(extractMerchant('RESTORAN ABC SDN BHD\nJALAN 12')).toBe(
+      'RESTORAN ABC SDN BHD'
+    )
+  })
+})
+
+describe('extractItems edge cases', () => {
+  it('accepts trailing tax flags like "12.50 SR" and strips them from the name', () => {
+    const items = extractItems('NASI LEMAK        12.50 SR')
+    expect(items).toEqual([{ name: 'NASI LEMAK', price: 12.5 }])
+  })
+  it('accepts a bare "*" tax flag', () => {
+    const items = extractItems('TEH O AIS         2.10 *')
+    expect(items).toEqual([{ name: 'TEH O AIS', price: 2.1 }])
+  })
+  it('accepts trailing "ST" tax codes like "4.00 ST"', () => {
+    const items = extractItems('KOPI AIS          4.00 ST')
+    expect(items).toEqual([{ name: 'KOPI AIS', price: 4.0 }])
+  })
+})
+
+describe('extractDate edge cases', () => {
+  it('parses month-name dates like "05 DEC 2026"', () => {
+    expect(extractDate('05 DEC 2026')).toBe('2026-12-05T12:00')
+  })
+  it('parses "15 SEPTEMBER 25" with century expansion', () => {
+    expect(extractDate('15 SEPTEMBER 25')).toBe('2025-09-15T12:00')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// AI Vision Edge Function pipeline + automatic local fallback
+// ---------------------------------------------------------------------------
+
+const invokeMock = vi.hoisted(() => vi.fn())
+vi.mock('../lib/supabaseClient', () => ({
+  supabase: { functions: { invoke: invokeMock } },
+}))
+
+// jsdom has no usable canvas; skip real compression in this suite.
+vi.mock('../utils/compressImage', async (importOriginal) => ({
+  ...(await importOriginal()),
+  compressImage: vi.fn(async (file) => file),
+}))
+
+// Stub Tesseract so the fallback path is instant and deterministic.
+vi.mock('tesseract.js', () => ({
+  createWorker: vi.fn(async () => ({
+    recognize: vi.fn(async () => ({
+      data: { text: 'RESTORAN MAMAK BAIDURI\nTOTAL 15.90\n' },
+    })),
+  })),
+}))
+
+const VISION_RESULT = {
+  merchant: 'Restoran Nasi Kandar Pulau',
+  total: 18.5,
+  date: '2026-03-01T12:00',
+  items: [{ name: 'Nasi kandar ayam', price: 18.5 }],
+  suggestedCategory: 'Food & Drinks',
+  confidence: 95,
+}
+
+function receiptFile() {
+  return new File(['jpeg-bytes'], 'receipt.jpg', { type: 'image/jpeg' })
+}
+
+describe('extractReceipt pipeline', () => {
+  beforeEach(() => {
+    invokeMock.mockReset()
+  })
+
+  it('uses AI Vision when the Edge Function returns a structured extraction', async () => {
+    invokeMock.mockResolvedValue({ data: { ...VISION_RESULT, source: 'ai-vision' }, error: null })
+    const onProgress = vi.fn()
+
+    const result = await extractReceipt(receiptFile(), onProgress)
+
+    expect(invokeMock).toHaveBeenCalledWith(
+      'scan-receipt',
+      expect.objectContaining({
+        body: { imageBase64: expect.any(String), mimeType: 'image/jpeg' },
+      })
+    )
+    expect(result).toEqual({ ...VISION_RESULT, rawText: '', source: 'ai-vision' })
+    expect(onProgress).toHaveBeenCalledWith(1)
+  })
+
+  it('falls back to local OCR when the Edge Function errors', async () => {
+    invokeMock.mockResolvedValue({ data: null, error: { message: 'Function not found' } })
+
+    const result = await extractReceipt(receiptFile())
+
+    expect(result.merchant).toBe('RESTORAN MAMAK BAIDURI')
+    expect(result.total).toBe(15.9)
+    // Heuristic parser confidence, not the AI one
+    expect(result.confidence).toBe(55)
+    expect(result.source).toBe('local-ocr')
+  })
+
+  it('falls back when the Edge Function is unavailable (throws)', async () => {
+    invokeMock.mockRejectedValue(new TypeError('Failed to fetch'))
+
+    const result = await extractReceipt(receiptFile())
+    expect(result.total).toBe(15.9)
+    expect(result.merchant).toBe('RESTORAN MAMAK BAIDURI')
+    expect(result.source).toBe('local-ocr')
+  })
+
+  it('falls back when the Edge Function returns unusable data', async () => {
+    invokeMock.mockResolvedValue({ data: { merchant: null, total: null, items: [] }, error: null })
+
+    const result = await extractReceipt(receiptFile())
+    expect(result.total).toBe(15.9)
   })
 })
