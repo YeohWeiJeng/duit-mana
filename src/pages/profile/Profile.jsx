@@ -1643,9 +1643,9 @@ export default function Profile() {
           aria-label="Profile header"
           className="overflow-hidden rounded-card bg-linear-to-r from-primary to-primary/70 p-6 text-white shadow-[0_12px_32px_rgba(62,54,176,0.35)]"
         >
-          <div className="flex items-center gap-4">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
             {/* Avatar: click to upload/replace the profile photo */}
-            <div className="relative">
+            <div className="relative self-center">
               <button
                 type="button"
                 onClick={() => avatarInputRef.current?.click()}
@@ -1672,15 +1672,20 @@ export default function Profile() {
                 onChange={handleAvatarChange}
               />
             </div>
-            <div className="min-w-0 flex-1">
-              <h2 className="truncate text-xl font-bold">{displayName}</h2>
-              <p className="mt-1 flex items-center gap-1.5 text-sm text-white/80">
-                <CalendarDays size={14} />
+            <div className="min-w-0 flex-1 text-center sm:text-left">
+              <h2 className="text-xl font-bold sm:truncate">{displayName}</h2>
+              <p className="mt-1.5 inline-flex items-center gap-2 rounded-full bg-white/12 px-3 py-1 text-xs font-medium text-white/85 sm:text-sm">
+                <CalendarDays size={16} className="shrink-0" />
                 Member since {memberSince}
               </p>
             </div>
-            <Button variant="secondary" size="sm" onClick={openEditProfile}>
-              <Pencil size={14} />
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={openEditProfile}
+              className="self-center sm:self-auto"
+            >
+              <Pencil size={16} />
               Edit Profile
             </Button>
           </div>
@@ -1705,14 +1710,14 @@ export default function Profile() {
               Discreet Mode — {revealed ? 'balances visible' : 'balances hidden'}
             </button>
           )}
-          {stats.map((stat, i) => (
+          {stats.map((stat) => (
             <div
               key={stat.label}
               className={`rounded-2xl border border-primary-light/60 p-4 text-center ${
                 stat.label === 'Total Balance' ? 'bg-periwinkle/50' : 'bg-white'
-              } ${i === stats.length - 1 && stats.length % 2 === 0 ? 'col-span-2 sm:col-span-1' : ''}`}
+              }`}
             >
-              <p className="truncate text-sm font-bold text-ink">{stat.value}</p>
+              <p className="break-words text-sm font-bold text-ink">{stat.value}</p>
               <p className="mt-0.5 text-[11px] font-medium text-ink/50">{stat.label}</p>
             </div>
           ))}

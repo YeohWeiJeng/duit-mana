@@ -102,9 +102,10 @@ function TransactionRow({ tx, onEdit, onDelete, photoCount = 0 }) {
         tx.account?.name ?? '—'
       }${tx.merchant ? ` · ${tx.merchant}` : ''}`
 
+  const title = tx.title ?? 'Transaction'
   return (
     <li className="group px-4 py-3 transition hover:bg-primary-light/15">
-      <div className="flex items-center gap-3">
+      <div className="flex items-start gap-3">
         <span
           className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${
             isIncome
@@ -117,37 +118,77 @@ function TransactionRow({ tx, onEdit, onDelete, photoCount = 0 }) {
           {(isTransfer ? 'Transfer' : tx.categories?.name ?? '—').slice(0, 2).toUpperCase()}
         </span>
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium text-ink">{tx.title}</p>
+          <p className="wrap-break-word text-sm font-medium text-ink">{title}</p>
           {tx.description && (
-            <p className="truncate text-xs italic text-ink/50">{tx.description}</p>
+            <p className="mt-0.5 wrap-break-word text-xs italic text-ink/50">{tx.description}</p>
           )}
           <p className="truncate text-xs text-ink/50">{subline}</p>
         </div>
-        {/* Fixed-width amount column: rows with and without the expand
-            chevron keep the amount right-aligned in the same position */}
-        <div className="w-24 shrink-0 text-right">
-          <p
-            className={`text-sm font-semibold ${
-              isIncome ? 'text-income' : isTransfer ? 'text-primary' : 'text-expense'
-            }`}
-          >
-            {isIncome ? '+' : isTransfer ? '' : '−'}
-            {formatCurrency(Number(tx.amount))}
-          </p>
-          <p className="text-xs text-ink/40">{time}</p>
+        {/* Right column: amount on top; the action buttons live UNDER the
+            amount on mobile (always visible — no hover on touch) and in a
+            hover-revealed side column on desktop, so nothing overlaps the
+            title and no dead space appears on small screens */}
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          <div className="text-right">
+            <p
+              className={`text-sm font-semibold ${
+                isIncome ? 'text-income' : isTransfer ? 'text-primary' : 'text-expense'
+              }`}
+            >
+              {isIncome ? '+' : isTransfer ? '' : '−'}
+              {formatCurrency(Number(tx.amount))}
+            </p>
+            <p className="text-xs text-ink/40">{time}</p>
+          </div>
+          {/* Mobile actions: always visible, compact */}
+          <div className="flex items-center gap-0.5 sm:hidden">
+            <button
+              type="button"
+              onClick={() => hasExtras && setExpanded((v) => !v)}
+              aria-expanded={hasExtras ? expanded : undefined}
+              aria-label={
+                hasExtras
+                  ? `${expanded ? 'Hide' : 'Show'} details for ${title}`
+                  : `${title} has no item details`
+              }
+              disabled={!hasExtras}
+              className="rounded-lg p-1.5 text-ink/30 enabled:text-ink/40 enabled:active:bg-primary-light/40 disabled:cursor-default"
+            >
+              <ChevronDown
+                size={15}
+                className={`transition-transform ${expanded && hasExtras ? 'rotate-180' : ''}`}
+              />
+            </button>
+            <button
+              type="button"
+              onClick={() => onEdit(tx)}
+              aria-label={`Edit ${title}`}
+              className="rounded-lg p-1.5 text-ink/40 active:bg-primary-light/40"
+            >
+              <Pencil size={15} />
+            </button>
+            <button
+              type="button"
+              onClick={() => onDelete(tx)}
+              aria-label={`Delete ${title}`}
+              className="rounded-lg p-1.5 text-ink/40 active:bg-expense/10 active:text-expense"
+            >
+              <Trash2 size={15} />
+            </button>
+          </div>
         </div>
-        {/* Actions occupy a fixed 3-slot column on every row — the expand
-            chevron renders as a disabled-looking placeholder when the
-            transaction has no items, so nothing shifts between rows */}
-        <div className="flex w-[104px] shrink-0 items-center justify-end gap-1 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
+        {/* Desktop actions: hover-revealed 3-slot column so rows with and
+            without the expand chevron keep the amount right-aligned in the
+            same position */}
+        <div className="hidden w-26 shrink-0 items-center justify-end gap-1 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100 sm:flex">
           <button
             type="button"
             onClick={() => hasExtras && setExpanded((v) => !v)}
             aria-expanded={hasExtras ? expanded : undefined}
             aria-label={
               hasExtras
-                ? `${expanded ? 'Hide' : 'Show'} details for ${tx.title}`
-                : `${tx.title} has no item details`
+                ? `${expanded ? 'Hide' : 'Show'} details for ${title}`
+                : `${title} has no item details`
             }
             disabled={!hasExtras}
             className="rounded-lg p-1.5 text-ink/30 enabled:text-ink/40 enabled:hover:bg-primary-light/40 enabled:hover:text-ink disabled:cursor-default"
@@ -160,7 +201,7 @@ function TransactionRow({ tx, onEdit, onDelete, photoCount = 0 }) {
           <button
             type="button"
             onClick={() => onEdit(tx)}
-            aria-label={`Edit ${tx.title}`}
+            aria-label={`Edit ${title}`}
             className="rounded-lg p-1.5 text-ink/40 hover:bg-primary-light/40 hover:text-ink"
           >
             <Pencil size={15} />
@@ -168,7 +209,7 @@ function TransactionRow({ tx, onEdit, onDelete, photoCount = 0 }) {
           <button
             type="button"
             onClick={() => onDelete(tx)}
-            aria-label={`Delete ${tx.title}`}
+            aria-label={`Delete ${title}`}
             className="rounded-lg p-1.5 text-ink/40 hover:bg-expense/10 hover:text-expense"
           >
             <Trash2 size={15} />
@@ -178,7 +219,7 @@ function TransactionRow({ tx, onEdit, onDelete, photoCount = 0 }) {
       {expanded && items.length > 0 && (
         <ul
           aria-label={`Items in ${tx.title}`}
-          className="mt-2 ml-[52px] divide-y divide-primary-light/40 rounded-xl border border-primary-light/60 bg-white"
+          className="mt-2 ml-13 divide-y divide-primary-light/40 rounded-xl border border-primary-light/60 bg-white"
         >
           {items.map((item, i) => (
             <li
@@ -194,17 +235,17 @@ function TransactionRow({ tx, onEdit, onDelete, photoCount = 0 }) {
         </ul>
       )}
       {expanded && photosError && (
-        <p className="mt-2 ml-[52px] rounded-xl border border-expense/30 bg-expense/10 px-3 py-2 text-xs text-expense">
+        <p className="mt-2 ml-13 rounded-xl border border-expense/30 bg-expense/10 px-3 py-2 text-xs text-expense">
           Could not load photos: {photosError}
         </p>
       )}
       {expanded && photos === null && photoCount > 0 && (
-        <div className="mt-2 ml-[52px] h-20 w-20 animate-pulse rounded-xl bg-primary-light/30" />
+        <div className="mt-2 ml-13 h-20 w-20 animate-pulse rounded-xl bg-primary-light/30" />
       )}
       {expanded && photos !== null && photos.length > 0 && (
         <div
           aria-label={`Photos for ${tx.title}`}
-          className="mt-2 ml-[52px] flex flex-wrap gap-2"
+          className="mt-2 ml-13 flex flex-wrap gap-2"
         >
           {photos.map((p) => (
             <GalleryPhoto
@@ -290,7 +331,7 @@ function PhotoLightbox({ url, label, onClose }) {
       role="dialog"
       aria-label={label}
       onClick={onClose}
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-ink/80 p-6 backdrop-blur-sm"
+      className="fixed inset-0 z-60 flex items-center justify-center bg-ink/80 p-6 backdrop-blur-sm"
     >
       <img
         src={url}
