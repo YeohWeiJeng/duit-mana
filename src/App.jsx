@@ -9,8 +9,6 @@ import Expenses from './pages/expenses/Expenses'
 import ReceiptScan from './pages/expenses/ReceiptScan'
 import Community from './pages/community/Community'
 import Friends from './pages/community/Friends'
-import Groups from './pages/groups/Groups'
-import GroupDetails from './pages/groups/GroupDetails'
 import Profile from './pages/profile/Profile'
 
 // Analytics pulls in the Recharts bundle (~500 kB) — lazy-load it so the
@@ -77,8 +75,6 @@ function App() {
           <Route path="/expenses/scan" element={<ProtectedRoute><ReceiptScan /></ProtectedRoute>} />
           <Route path="/community" element={<ProtectedRoute><Community /></ProtectedRoute>} />
           <Route path="/friends" element={<ProtectedRoute><Friends /></ProtectedRoute>} />
-          <Route path="/groups" element={<ProtectedRoute><Groups /></ProtectedRoute>} />
-          <Route path="/groups/:id" element={<ProtectedRoute><GroupDetails /></ProtectedRoute>} />
           <Route
             path="/analytics"
             element={

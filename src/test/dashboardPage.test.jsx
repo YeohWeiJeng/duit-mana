@@ -42,16 +42,10 @@ const TXS = [
   { id: 't6', transaction_type: 'expense', amount: '15.90', description: 'Movie ticket', transaction_date: daysAgo(6), category_name: 'Entertainment', account_id: 'a-tng', account_name: 'TNG eWallet', to_account_name: null },
 ]
 
-const GROUP_BALANCES = [
-  { member_id: 'm1', group_id: 'g1', group_name: 'Frenz Dinner Club', group_status: 'active', net_balance: '-10.00' },
-  { member_id: 'm2', group_id: 'g2', group_name: 'FYP Group 4', group_status: 'active', net_balance: '26.50' },
-  { member_id: 'm3', group_id: 'g3', group_name: 'Old Trip', group_status: 'closed', net_balance: '-5.00' },
-]
 
 vi.mock('../services/analyticsService', () => ({
   getTransactions: vi.fn(async () => TXS),
   getAccountsWithBalances: vi.fn(async () => ACCOUNTS),
-  getMyGroupBalances: vi.fn(async () => GROUP_BALANCES),
 }))
 
 import { AuthProvider } from '../contexts/AuthContext'
@@ -104,8 +98,7 @@ describe('NotificationPanel', () => {
 
     const friendLink = screen.getByRole('link', { name: /Siti Nurhaliza wants to be your friend/i })
     expect(friendLink).toHaveAttribute('href', '/friends')
-    const groupLink = screen.getByRole('link', { name: /Wei Jeng added/i })
-    expect(groupLink).toHaveAttribute('href', '/groups')
+    // Group module removed — that notification type no longer renders
   })
 
   it('renders nothing when closed', () => {
@@ -163,22 +156,6 @@ describe('Dashboard', () => {
     expect(screen.queryByText('Movie ticket')).not.toBeInTheDocument()
   })
 
-  it('splits group debts by sign and shows the closed-unsettled hint', async () => {
-    await renderDashboard()
-
-    expect(screen.getByRole('heading', { name: /group debts/i })).toBeInTheDocument()
-    // Debt rows render as name + amount in separate spans
-    const findDebtRow = (name, amount) =>
-      screen.getAllByText((_, el) =>
-        el?.tagName === 'P' &&
-        el?.textContent === `${name}${formatCurrency(amount)}`
-      )
-    expect(findDebtRow('Frenz Dinner Club', 10).length).toBeGreaterThan(0)
-    expect(findDebtRow('FYP Group 4', 26.5).length).toBeGreaterThan(0)
-    expect(
-      screen.getByText(/Including .* unsettled in\s*closed groups/i)
-    ).toBeInTheDocument()
-  })
 
   it('shows an error banner with retry when loading fails', async () => {
     const { getTransactions } = await import('../services/analyticsService')

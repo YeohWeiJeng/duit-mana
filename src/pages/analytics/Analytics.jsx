@@ -22,13 +22,12 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { AlertTriangle, ChevronDown, Users } from 'lucide-react'
+import { AlertTriangle, ChevronDown } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
 import Dropdown from '../../components/common/Dropdown'
 import Button from '../../components/common/Button'
 import {
   getTransactions,
-  getMyGroupBalances,
 } from '../../services/analyticsService'
 import { formatCurrency } from '../../utils/formatCurrency'
 
@@ -151,7 +150,6 @@ function YearMonthPicker({ years, year, month, onYear, onMonth, startLabel }) {
 
 export default function Analytics() {
   const [transactions, setTransactions] = useState([])
-  const [groupBalances, setGroupBalances] = useState([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
 
@@ -161,16 +159,13 @@ export default function Analytics() {
   const [month, setMonth] = useState(null)
   const [allTime, setAllTime] = useState(false)
   const [trend, setTrend] = useState({ year: null, month: new Date().getMonth() })
-  const [showOweDetails, setShowOweDetails] = useState(false)
-  const [showOwedDetails, setShowOwedDetails] = useState(false)
 
   // Initial + retry fetch. All setState calls happen inside promise
   // callbacks (asynchronous), never synchronously in the effect body.
   function fetchAll() {
-    Promise.all([getTransactions(), getMyGroupBalances()])
-      .then(([txRows, balances]) => {
+    getTransactions()
+      .then((txRows) => {
         setTransactions(txRows)
-        setGroupBalances(balances)
         // Seed the pickers with the newest year that has records; with
         // no records at all, fall back to the current year so the
         // period strip and charts render a coherent (zero) view
@@ -272,19 +267,6 @@ export default function Analytics() {
         .reduce((s, t) => s + Number(t.amount), 0),
     }))
   }, [transactions, trend])
-
-  // Group debts from the balances view (active groups only; closed
-  // groups are excluded here — the dashboard handles its own hint)
-  const myDebts = []
-  const owedToMe = []
-  for (const row of groupBalances) {
-    if (row.group_status !== 'active' || Number(row.net_balance) === 0) continue
-    const entry = { groupName: row.group_name, amount: Math.abs(Number(row.net_balance)) }
-    if (Number(row.net_balance) < 0) myDebts.push(entry)
-    else owedToMe.push(entry)
-  }
-  const totalOwed = myDebts.reduce((t, d) => t + d.amount, 0)
-  const totalOwedToMe = owedToMe.reduce((t, d) => t + d.amount, 0)
 
   const trendWindow = trend.year === null
     ? sixMonthWindow(monthKey(new Date().getFullYear(), new Date().getMonth()))
@@ -473,7 +455,7 @@ export default function Analytics() {
           </div>
         </ChartCard>
 
-        {/* Account breakdown + group debts */}
+        {/* Account breakdown */}
         <div className="grid gap-4 lg:grid-cols-2">
           <ChartCard title="Spending by Account">
             {accountData.length === 0 ? (
@@ -494,97 +476,7 @@ export default function Analytics() {
             )}
           </ChartCard>
 
-          <section
-            aria-label="Group debts"
-            className="rounded-card border border-primary-light/60 bg-white p-5 shadow-card"
-          >
-            <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
-              <Users size={18} className="text-primary" />
-              Group Debts
-            </h2>
-            <p className="mt-1 text-xs text-ink/50">Active groups only</p>
-            <div className="mt-4 space-y-3">
-              {/* You owe — own expand button */}
-              <div className="rounded-2xl bg-accent/10 p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-medium text-ink/60">You owe</p>
-                    <p className="text-lg font-bold text-accent">{formatCurrency(totalOwed)}</p>
-                  </div>
-                  <button
-                    type="button"
-                    aria-expanded={showOweDetails}
-                    aria-label="Toggle owed by you details"
-                    onClick={() => setShowOweDetails((v) => !v)}
-                    className="flex h-8 w-8 items-center justify-center rounded-full text-ink/50 transition hover:bg-white/60 hover:text-ink"
-                  >
-                    <ChevronDown
-                      size={18}
-                      className={`transition-transform ${showOweDetails ? 'rotate-180' : ''}`}
-                    />
-                  </button>
-                </div>
-                {showOweDetails && (
-                  <div className="mt-2 space-y-1 border-t border-accent/20 pt-2">
-                    {myDebts.length === 0 ? (
-                      <p className="text-xs text-ink/50">Nothing owed — all settled.</p>
-                    ) : (
-                      myDebts.map((d) => (
-                        <p
-                          key={d.groupName}
-                          className="flex items-baseline justify-between gap-3 text-xs text-ink/60"
-                        >
-                          <span className="min-w-0 flex-1 break-words">{d.groupName}</span>
-                          <span className="shrink-0 font-semibold">{formatCurrency(d.amount)}</span>
-                        </p>
-                      ))
-                    )}
-                  </div>
-                )}
-              </div>
 
-              {/* Owed to you — separate expand button */}
-              <div className="rounded-2xl bg-teal/30 p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-medium text-ink/60">Owed to you</p>
-                    <p className="text-lg font-bold text-income">
-                      {formatCurrency(totalOwedToMe)}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    aria-expanded={showOwedDetails}
-                    aria-label="Toggle owed to you details"
-                    onClick={() => setShowOwedDetails((v) => !v)}
-                    className="flex h-8 w-8 items-center justify-center rounded-full text-ink/50 transition hover:bg-white/60 hover:text-ink"
-                  >
-                    <ChevronDown
-                      size={18}
-                      className={`transition-transform ${showOwedDetails ? 'rotate-180' : ''}`}
-                    />
-                  </button>
-                </div>
-                {showOwedDetails && (
-                  <div className="mt-2 space-y-1 border-t border-income/20 pt-2">
-                    {owedToMe.length === 0 ? (
-                      <p className="text-xs text-ink/50">Nobody owes you right now.</p>
-                    ) : (
-                      owedToMe.map((d) => (
-                        <p
-                          key={d.groupName}
-                          className="flex items-baseline justify-between gap-3 text-xs text-ink/60"
-                        >
-                          <span className="min-w-0 flex-1 break-words">{d.groupName}</span>
-                          <span className="shrink-0 font-semibold">{formatCurrency(d.amount)}</span>
-                        </p>
-                      ))
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-          </section>
         </div>
           </>
         )}

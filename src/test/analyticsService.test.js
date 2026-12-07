@@ -10,7 +10,7 @@ vi.mock('../lib/supabaseClient', () => ({
 }))
 
 import { supabase } from '../lib/supabaseClient'
-import { getTransactions, getAccountsWithBalances, getMyGroupBalances } from '../services/analyticsService'
+import { getTransactions, getAccountsWithBalances } from '../services/analyticsService'
 
 /** Builds a chainable query builder resolving with the given rows. */
 function fromMock(rows) {
@@ -86,36 +86,5 @@ describe('analyticsService', () => {
     expect(accounts).toEqual(rows)
   })
 
-  it('maps the balances view rows to flat group-balance objects', async () => {
-    const rows = [
-      {
-        member_id: 'm1', group_id: 'g1', user_id: 'user-amy',
-        display_name: 'Shou Xian', is_external: false, net_balance: '-26.50',
-        group: { id: 'g1', name: 'FYP Group 4', status: 'active' },
-      },
-      {
-        member_id: 'm2', group_id: 'g2', user_id: 'user-amy',
-        display_name: 'Shou Xian', is_external: false, net_balance: '10.00',
-        group: { id: 'g2', name: 'Dinner Club', status: 'closed' },
-      },
-      { member_id: 'm3', group_id: 'g3', user_id: 'user-amy', group: null },
-    ]
-    supabase.from.mockReturnValue(fromMock(rows))
 
-    const balances = await getMyGroupBalances()
-
-    // The orphaned membership (group row missing) is dropped
-    expect(balances).toHaveLength(2)
-    expect(balances[0]).toEqual({
-      member_id: 'm1', group_id: 'g1', group_name: 'FYP Group 4',
-      group_status: 'active', net_balance: '-26.50',
-    })
-    expect(balances[1].group_status).toBe('closed')
-  })
-
-  it('returns an empty list when not logged in', async () => {
-    supabase.auth.getUser.mockResolvedValueOnce({ data: { user: null } })
-
-    expect(await getMyGroupBalances()).toEqual([])
-  })
 })

@@ -10,7 +10,6 @@
 import {
   DashboardIcon,
   ExpensesIcon,
-  GroupsIcon,
   CommunityIcon,
   FriendsIcon,
   AnalyticsIcon,
@@ -20,7 +19,6 @@ import {
 export const PRIMARY_TABS = [
   { to: '/', label: 'Dashboard', end: true, Icon: DashboardIcon },
   { to: '/expenses', label: 'Expenses', Icon: ExpensesIcon },
-  { to: '/groups', label: 'Groups', Icon: GroupsIcon },
   { to: '/community', label: 'Community', Icon: CommunityIcon },
 ]
 
@@ -28,7 +26,6 @@ export const PRIMARY_TABS = [
 export const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', end: true, Icon: DashboardIcon },
   { to: '/expenses', label: 'Expenses', Icon: ExpensesIcon },
-  { to: '/groups', label: 'Groups', Icon: GroupsIcon },
   { to: '/community', label: 'Community', Icon: CommunityIcon },
   { to: '/friends', label: 'Friends', Icon: FriendsIcon },
   { to: '/analytics', label: 'Analytics', Icon: AnalyticsIcon },
@@ -41,7 +38,6 @@ export const NAV_ITEMS = [
 export const FAB_ACTIONS = {
   '/': { label: 'Add Transaction' },
   '/expenses': { label: 'Add Transaction' },
-  '/groups': { label: 'Create Group' },
   '/community': { label: 'New Post' },
   '/friends': { label: 'Add Friend' },
 }

@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Bell, Menu } from 'lucide-react'
-import profile from '../../data/mock/profile.json'
 import { mockNotifications as notifications } from '../../data/mock'
+import { useAuth } from '../../contexts/AuthContext'
 import { MobileDrawer } from './Sidebar'
 import NotificationPanel from './NotificationPanel'
+import profile from '../../data/mock/profile.json'
 
 const AVATAR_COLORS = ['bg-primary-light', 'bg-accent/30', 'bg-teal', 'bg-periwinkle']
 
@@ -33,7 +34,9 @@ export function Avatar({ name, size = 'md', colorIndex }) {
  * the user chip pinned to the right. The avatar links to the profile.
  */
 export default function Navbar({ title }) {
-  const me = profile[0]
+  const { profile: authProfile } = useAuth()
+  // Fall back to the mock name until auth state resolves
+  const me = authProfile ?? profile[0]
   const unreadCount = notifications.filter((n) => !n.is_read).length
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [notifOpen, setNotifOpen] = useState(false)

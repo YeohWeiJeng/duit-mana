@@ -5,7 +5,6 @@ import { mockNotifications } from '../../data/mock'
 
 const TYPE_CONFIG = {
   friend_request: { icon: UserPlus, color: 'text-accent', bg: 'bg-accent/15', to: '/friends' },
-  group_expense: { icon: Users, color: 'text-primary', bg: 'bg-periwinkle', to: '/groups' },
   post_like: { icon: Heart, color: 'text-expense', bg: 'bg-teal', to: '/community' },
 }
 
