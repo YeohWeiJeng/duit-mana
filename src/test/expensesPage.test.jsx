@@ -211,6 +211,19 @@ describe('Expenses list page', () => {
     expect(screen.queryByText('Weekly allowance')).not.toBeInTheDocument()
   })
 
+  it('category dropdown opens with grouped sections without crashing', async () => {
+    const user = userEvent.setup()
+    render(withProviders(<Expenses />))
+    await screen.findByText('Nasi lemak + iced tea at Mamak')
+
+    await user.click(screen.getByRole('button', { name: 'Filter by category' }))
+    expect(screen.getByRole('listbox', { name: 'Filter by category' })).toBeInTheDocument()
+    expect(screen.getAllByText('Expense').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Income').length).toBeGreaterThan(0)
+    await user.click(screen.getByRole('option', { name: 'Food & Drinks' }))
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+  })
+
   it('shows the empty state when nothing matches', async () => {
     const user = userEvent.setup()
     render(withProviders(<Expenses />))

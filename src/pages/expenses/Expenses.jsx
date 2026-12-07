@@ -16,7 +16,7 @@ import ConfirmDialog from '../../components/common/ConfirmDialog'
 import Button from '../../components/common/Button'
 import { useFab } from '../../components/common/FabContext'
 import Dropdown from '../../components/common/Dropdown'
-import { getTransactions, voidTransaction } from '../../services/expenseService'
+import { getTransactions, voidTransaction, getCategories } from '../../services/expenseService'
 import {
   getTransactionPhotos,
   getTransactionPhotoUrl,
@@ -322,6 +322,8 @@ export default function Expenses() {
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [filter, setFilter] = useState('all')
+  const [categoryFilter, setCategoryFilter] = useState('all')
+  const [categories, setCategories] = useState([])
   const [search, setSearch] = useState('')
   const [modalOpenState, setModalOpen] = useState(false)
   const [photoCounts, setPhotoCounts] = useState(new Map())
@@ -366,6 +368,9 @@ export default function Expenses() {
       .finally(() => {
         if (!cancelled) setLoading(false)
       })
+    getCategories()
+      .then(setCategories)
+      .catch(() => setCategories([]))
     return () => {
       cancelled = true
     }
@@ -437,6 +442,12 @@ export default function Expenses() {
       .filter((t) => filter === 'all' || t.transaction_type === filter)
       .filter(
         (t) =>
+          categoryFilter === 'all' ||
+          (categoryFilter === 'uncategorised' && !t.category_id) ||
+          String(t.category_id) === categoryFilter
+      )
+      .filter(
+        (t) =>
           !query ||
           (t.title ?? '').toLowerCase().includes(query) ||
           (t.description ?? '').toLowerCase().includes(query) ||
@@ -452,7 +463,7 @@ export default function Expenses() {
     return [...result].sort(
       (a, b) => new Date(b.transaction_date) - new Date(a.transaction_date)
     )
-  }, [periodFiltered, filter, search, sort])
+  }, [periodFiltered, filter, categoryFilter, search, sort])
 
   const groups = useMemo(() => {
     if (sort === 'highest' || sort === 'lowest') return null
@@ -517,79 +528,118 @@ export default function Expenses() {
           </Button>
         </div>
 
-        {/* Period chips + custom range + sort */}
-        <div className="flex flex-col gap-3 rounded-2xl border border-primary-light/60 bg-white px-4 py-3 shadow-[0_4px_12px_rgba(17,17,17,0.06)] lg:flex-row lg:items-center">
-          <div
-            role="tablist"
-            aria-label="Filter by period"
-            className="flex gap-1 rounded-full bg-primary-light/25 p-1"
-          >
-            {PERIODS.map((p) => (
+        {/* Filter bar: row 1 = period tabs + category/sort dropdowns;
+            row 2 = custom range with clear action */}
+        <div className="rounded-2xl border border-primary-light/60 bg-white px-4 py-3 shadow-[0_4px_12px_rgba(17,17,17,0.06)]">
+          {/* Row 1: period chips (left) + category/sort dropdowns (right) */}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div
+              role="tablist"
+              aria-label="Filter by period"
+              className="grid w-full grid-cols-3 gap-1 rounded-full bg-primary-light/25 p-1 sm:inline-flex sm:w-auto"
+            >
+              {PERIODS.map((p) => (
+                <button
+                  key={p.value}
+                  role="tab"
+                  aria-selected={!rangeActive && period === p.value}
+                  onClick={() => {
+                    setPeriod(p.value)
+                    setRangeStart('')
+                    setRangeEnd('')
+                  }}
+                  className={`whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-medium transition ${
+                    !rangeActive && period === p.value
+                      ? 'bg-primary text-white'
+                      : 'text-ink/60 hover:text-ink'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Dropdown
+                label="Filter by category"
+                groups={[
+                  { label: 'All', options: [{ value: 'all', label: 'All Categories' }] },
+                  {
+                    label: 'Expense',
+                    options: categories
+                      .filter(
+                        (c) =>
+                          c.transaction_type === 'expense' &&
+                          (filter === 'all' || filter === 'expense'),
+                      )
+                      .map((c) => ({ value: String(c.id), label: c.name })),
+                  },
+                  {
+                    label: 'Income',
+                    options: categories
+                      .filter(
+                        (c) =>
+                          c.transaction_type === 'income' &&
+                          (filter === 'all' || filter === 'income'),
+                      )
+                      .map((c) => ({ value: String(c.id), label: c.name })),
+                  },
+                ]}
+                value={categoryFilter}
+                onChange={setCategoryFilter}
+                minWidth="10rem"
+                buttonWidth="10rem sm:w-auto sm:flex-1"
+                align="right"
+              />
+              <Dropdown
+                label="Sort transactions"
+                options={SORTS}
+                value={sort}
+                onChange={setSort}
+                minWidth="10rem"
+                buttonWidth="10rem sm:w-auto sm:flex-1"
+                align="right"
+              />
+            </div>
+          </div>
+
+          {/* Row 2: custom range — compact inputs with a dash separator
+              and a clear button that appears only when a range is set */}
+          <div className="mt-3 flex items-center gap-2 border-t border-primary-light/40 pt-3">
+            <span className="shrink-0 text-xs font-medium text-ink/50">
+              Custom range
+            </span>
+            <input
+              type="date"
+              value={rangeStart}
+              max={rangeEnd || undefined}
+              onChange={(e) => setRangeStart(e.target.value)}
+              aria-label="Range start date"
+              className="min-w-0 flex-1 rounded-full border border-primary-light bg-white px-3 py-1.5 text-sm text-ink outline-none focus:border-primary"
+            />
+            <span className="shrink-0 text-ink/30" aria-hidden="true">
+              –
+            </span>
+            <input
+              type="date"
+              value={rangeEnd}
+              min={rangeStart || undefined}
+              onChange={(e) => setRangeEnd(e.target.value)}
+              aria-label="Range end date"
+              className="min-w-0 flex-1 rounded-full border border-primary-light bg-white px-3 py-1.5 text-sm text-ink outline-none focus:border-primary"
+            />
+            {rangeActive && (
               <button
-                key={p.value}
-                role="tab"
-                aria-selected={!rangeActive && period === p.value}
+                type="button"
                 onClick={() => {
-                  setPeriod(p.value)
                   setRangeStart('')
                   setRangeEnd('')
                 }}
-                className={`whitespace-nowrap rounded-full px-3 py-1 text-sm font-medium transition ${
-                  !rangeActive && period === p.value
-                    ? 'bg-primary text-white'
-                    : 'text-ink/60 hover:text-ink'
-                }`}
+                className="shrink-0 rounded-full border border-primary-light px-3 py-1.5 text-xs font-semibold text-ink/60 transition hover:border-primary hover:text-ink"
               >
-                {p.label}
+                Clear
               </button>
-            ))}
-          </div>
-
-          <div className="flex flex-col gap-2 text-sm lg:flex-row lg:items-center lg:gap-2">
-            <span className="text-xs font-medium text-ink/50 lg:hidden">
-              Custom range
-            </span>
-            <div className="flex items-center gap-2">
-              <span className="hidden text-xs font-medium text-ink/50 lg:inline">
-                Custom range:
-              </span>
-              <span className="w-9 text-xs font-medium text-ink/60 lg:hidden">
-                From
-              </span>
-              <input
-                type="date"
-                value={rangeStart}
-                max={rangeEnd || undefined}
-                onChange={(e) => setRangeStart(e.target.value)}
-                aria-label="Range start date"
-                className="min-w-0 flex-1 rounded-lg border border-primary-light bg-white px-2 py-1.5 text-sm text-ink outline-none focus:border-primary lg:flex-none"
-              />
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="w-9 text-xs font-medium text-ink/60 lg:hidden">
-                To
-              </span>
-              <input
-                type="date"
-                value={rangeEnd}
-                min={rangeStart || undefined}
-                onChange={(e) => setRangeEnd(e.target.value)}
-                aria-label="Range end date"
-                className="min-w-0 flex-1 rounded-lg border border-primary-light bg-white px-2 py-1.5 text-sm text-ink outline-none focus:border-primary lg:flex-none"
-              />
-            </div>
-          </div>
-
-          <div className="lg:ml-auto">
-            <Dropdown
-              label="Sort transactions"
-              options={SORTS}
-              value={sort}
-              onChange={setSort}
-              minWidth="10rem"
-              buttonWidth="11rem"
-              align="right"
-            />
+            )}
           </div>
         </div>
 

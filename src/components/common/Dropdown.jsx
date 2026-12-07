@@ -11,6 +11,7 @@ import { Check, ChevronDown } from 'lucide-react'
 export default function Dropdown({
   label,
   options,
+  groups,
   value,
   onChange,
   align = 'left',
@@ -21,12 +22,15 @@ export default function Dropdown({
   const [listPos, setListPos] = useState(null)
   const buttonRef = useRef(null)
 
-  const selected = options.find((o) => o.value === value)
+  // Grouped mode passes `groups`; resolve the selected label from either
+  // shape so the button text works in both.
+  const flatOptions = options ?? groups?.flatMap((g) => g.options) ?? []
+  const selected = flatOptions.find((o) => o.value === value)
 
   const measure = useCallback(() => {
     if (!buttonRef.current) return
     const rect = buttonRef.current.getBoundingClientRect()
-    const estimatedHeight = Math.min(options.length, 8) * 36 + 16
+    const estimatedHeight = Math.min(flatOptions.length, 8) * 36 + 16
     const up =
       rect.bottom + estimatedHeight > window.innerHeight &&
       rect.top > estimatedHeight
@@ -38,7 +42,7 @@ export default function Dropdown({
       bottom: up ? window.innerHeight - rect.top + 4 : undefined,
       top: up ? undefined : rect.bottom + 4,
     })
-  }, [align, options.length])
+  }, [align, options?.length ?? flatOptions.length])
 
   // Measure synchronously after the open paint so the list never appears
   // at a stale position (e.g. under the neighbouring picker).
@@ -75,7 +79,7 @@ export default function Dropdown({
         onClick={() => setOpen((v) => !v)}
         className="flex items-center justify-between gap-2 rounded-full border border-primary-light bg-white px-3 py-1.5 text-sm font-medium text-ink transition hover:border-primary"
       >
-        <span className="max-w-[9rem] truncate">{selected?.label ?? 'Select…'}</span>
+        <span className="max-w-36 truncate">{selected?.label ?? 'Select…'}</span>
         <ChevronDown
           size={14}
           className={`shrink-0 text-ink/50 transition-transform ${open ? 'rotate-180' : ''}`}
@@ -91,7 +95,37 @@ export default function Dropdown({
             style={{ ...listPos, position: 'fixed', minWidth, maxHeight: 288 }}
             className="z-50 overflow-y-auto rounded-2xl border border-primary-light bg-white p-1 shadow-[0_16px_40px_rgba(17,17,17,0.18)]"
           >
-            {options.map((option) => (
+            {groups
+              ? groups.map((g) => (
+                  <li key={g.label} aria-hidden="false">
+                    <span className="block px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wide text-ink/40">
+                      {g.label}
+                    </span>
+                    <ul role="group" aria-label={g.label}>
+                      {g.options.map((option) => (
+                        <li key={option.value}>
+                          <button
+                            type="button"
+                            role="option"
+                            aria-selected={option.value === value}
+                            onClick={() => {
+                              onChange(option.value)
+                              setOpen(false)
+                            }}
+                            className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-sm transition ${
+                              option.value === value
+                                ? 'bg-primary text-white'
+                                : 'text-ink hover:bg-primary-light/30'
+                            }`}
+                          >
+                            <span className="truncate">{option.label}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </li>
+                ))
+              : options.map((option) => (
               <li key={option.value}>
                 <button
                   type="button"
