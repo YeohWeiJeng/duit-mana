@@ -1050,7 +1050,7 @@ export default function Profile() {
   const [avatarError, setAvatarError] = useState(null)
   const [editAvatarFile, setEditAvatarFile] = useState(null)
   const [avatarPreview, setAvatarPreview] = useState(null)
-  const [editAvatarInputRef, setEditAvatarInputRef] = useState(null)
+  const editAvatarInputRef = useRef(null)
   const [savingProfile, setSavingProfile] = useState(false)
   const avatarInputRef = useRef(null)
 
@@ -1058,7 +1058,7 @@ export default function Profile() {
   const storedAvatarPath = userProfile?.avatar_url ?? null
   useEffect(() => {
     if (!storedAvatarPath) {
-      setAvatarUrl(null)
+      Promise.resolve().then(() => setAvatarUrl(null))
       return
     }
     let cancelled = false

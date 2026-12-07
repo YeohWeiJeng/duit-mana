@@ -101,14 +101,25 @@ function PhotoLightbox({ paths, startIndex, authorName, onClose }) {
 
   // Resolve the signed URL whenever the current photo changes
   useEffect(() => {
-    if (!path) return
-    setLoading(true)
-    setFailed(false)
-    if (!isPath) {
-      setUrl(path)
-      setLoading(false)
+    if (!path) {
+      Promise.resolve().then(() => {
+        setUrl(null)
+        setLoading(false)
+      })
       return
     }
+    if (!isPath) {
+      Promise.resolve().then(() => {
+        setUrl(path)
+        setLoading(false)
+        setFailed(false)
+      })
+      return
+    }
+    Promise.resolve().then(() => {
+      setLoading(true)
+      setFailed(false)
+    })
     let cancelled = false
     import('../../services/socialService').then(({ getPostPhotoUrl }) =>
       getPostPhotoUrl(path)
@@ -146,7 +157,7 @@ function PhotoLightbox({ paths, startIndex, authorName, onClose }) {
       role="dialog"
       aria-label={`Photo ${index + 1} of ${paths.length} attached by ${authorName}`}
       onClick={onClose}
-      className="fixed inset-0 z-[60] flex flex-col items-center justify-center bg-ink/90 p-3 backdrop-blur-sm"
+      className="fixed inset-0 z-60 flex flex-col items-center justify-center bg-ink/90 p-3 backdrop-blur-sm"
     >
       {/* Close button */}
       <button
@@ -863,7 +874,7 @@ function NewPostModal({
   // choose to publish them with the post
   useEffect(() => {
     if (!attached) {
-      setTxPhotos([])
+      Promise.resolve().then(() => setTxPhotos([]))
       return
     }
     let cancelled = false
@@ -885,7 +896,7 @@ function NewPostModal({
     return () => {
       cancelled = true
     }
-  }, [attached?.id])
+  }, [attached])
 
   async function submit(e) {
     e.preventDefault()
