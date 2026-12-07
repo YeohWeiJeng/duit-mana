@@ -50,6 +50,7 @@ async function getProfilesByIds(ids) {
 
 /** True when the value is already a usable URL (not a storage path). */
 function isExternalUrl(value) {
+  if (!value || typeof value !== 'string') return false
   return (
     value.startsWith('http://') ||
     value.startsWith('https://') ||
@@ -184,31 +185,45 @@ export async function getFriendRequests(userId) {
  * current user. RLS lets any authenticated user read all profiles.
  */
 export async function searchUsers(query, currentUserId) {
-  const trimmed = query.trim()
+  const trimmed = (query ?? '').trim()
   if (!trimmed) return { data: [], error: null }
 
-  const { data: profiles, error } = await supabase
-    .from('profiles')
-    .select('id, full_name, avatar_url')
-    .ilike('full_name', `%${trimmed}%`)
-    .neq('id', currentUserId)
-    .order('full_name')
-    .limit(20)
-  if (error) return { data: null, error }
+  try {
+    let req = supabase
+      .from('profiles')
+      .select('id, full_name, avatar_url')
+      .ilike('full_name', `%${trimmed}%`)
+    if (currentUserId) req = req.neq('id', currentUserId)
 
-  // Resolve avatar storage paths into signed URLs (batched)
-  const paths = (profiles ?? [])
-    .map((p) => p.avatar_url)
-    .filter((p) => p && !isExternalUrl(p))
-  const signedByPath = await resolveAvatarUrls(paths)
-  const data = (profiles ?? []).map((p) => ({
-    ...p,
-    avatar_url: isExternalUrl(p.avatar_url)
-      ? p.avatar_url
-      : (signedByPath.get(p.avatar_url) ?? null),
-  }))
+    const { data: profiles, error } = await req.order('full_name').limit(20)
+    if (error) return { data: null, error }
 
-  return { data, error }
+    // Resolve avatar storage paths into signed URLs (batched); fall back
+    // gracefully to initials if Storage signing fails.
+    let signedByPath = new Map()
+    try {
+      const paths = (profiles ?? [])
+        .map((p) => p.avatar_url)
+        .filter((p) => p && !isExternalUrl(p))
+      signedByPath = await resolveAvatarUrls(paths)
+    } catch {
+      signedByPath = new Map()
+    }
+
+    const data = (profiles ?? []).map((p) => ({
+      ...p,
+      avatar_url: isExternalUrl(p.avatar_url)
+        ? p.avatar_url
+        : (p.avatar_url ? (signedByPath.get(p.avatar_url) ?? null) : null),
+    }))
+
+    return { data, error: null }
+  } catch (err) {
+    return {
+      data: null,
+      error: { message: err?.message || 'Could not search users right now.' },
+    }
+  }
 }
 
 /**

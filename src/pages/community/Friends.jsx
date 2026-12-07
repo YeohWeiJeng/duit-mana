@@ -4,7 +4,7 @@
  * confirm dialog → loading spinner until the backend request AND the
  * list refresh both complete → dialog closes → top toast confirmation.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Loader2, Search, UserMinus, UserPlus, X } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
 import Modal from '../../components/common/Modal'
@@ -81,36 +81,61 @@ function AddFriendModal({
   const [searching, setSearching] = useState(false)
   const [requestError, setRequestError] = useState(null)
 
-  // Debounced search: run once typing settles (300ms) instead of per
-  // keystroke. Resetting the previous results/error happens in the input's
-  // onChange handler (not synchronously in the effect) to avoid cascading
-  // renders; the effect itself only schedules the async search.
+  // Debounced search: run once typing settles (250ms) instead of per
+  // keystroke. A sequence token discards stale responses — a slow reply
+  // for an earlier (shorter) query must never overwrite the latest one,
+  // which previously made results appear to "never load". Resetting the
+  // previous results/error happens in the input's onChange handler (not
+  // synchronously in the effect) to avoid cascading renders.
+  const searchSeqRef = useRef(0)
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      searchSeqRef.current += 1
+      return
+    }
     const trimmed = query.trim()
     if (!trimmed) return
     const timer = setTimeout(async () => {
+      const seq = ++searchSeqRef.current
       setSearching(true)
-      const { data, error } = await searchUsers(trimmed, currentUserId)
-      setSearching(false)
-      if (error) setRequestError(error)
-      else setResults(data)
-    }, 300)
+      try {
+        const { data, error } = await searchUsers(trimmed, currentUserId)
+        if (seq !== searchSeqRef.current) return // stale reply — discard
+        if (error) setRequestError(error)
+        else setResults(data ?? [])
+      } catch (err) {
+        if (seq !== searchSeqRef.current) return
+        setRequestError({ message: err?.message || 'Could not search users right now.' })
+      } finally {
+        if (seq === searchSeqRef.current) setSearching(false)
+      }
+    }, 250)
     return () => clearTimeout(timer)
   }, [query, open, currentUserId])
 
   function handleQueryChange(e) {
-    setQuery(e.target.value)
-    // New keystroke: stale results/errors must not linger above the list
+    const next = e.target.value
+    setQuery(next)
+    // New keystroke: invalidate any in-flight search and clear stale state
+    searchSeqRef.current += 1
     setRequestError(null)
-    if (!e.target.value.trim()) setResults(null)
+    if (!next.trim()) {
+      setSearching(false)
+      setResults(null)
+    }
+  }
+
+  function handleClose() {
+    searchSeqRef.current += 1
+    setSearching(false)
+    onClose?.()
   }
 
   function handleRequest(user) {
     setRequestError(null)
     // Pass a close-me callback so the parent can close THIS modal
     // instance (page-level or FAB) once the request is sent.
-    onConfirmedSend(user, () => onClose?.())
+    onConfirmedSend(user, () => handleClose())
   }
 
   /** Chip shown instead of the Add button for non-addable users. */
@@ -121,7 +146,7 @@ function AddFriendModal({
   }
 
   return (
-    <Modal open={open} onClose={onClose} title="Add Friend" maxWidth="max-w-md">
+    <Modal open={open} onClose={handleClose} title="Add Friend" maxWidth="max-w-md">
       <div className="space-y-3">
         <div className="relative">
           <Search
@@ -161,12 +186,14 @@ function AddFriendModal({
               return (
                 <li key={user.id} className="flex items-center gap-3 py-2">
                   <Avatar
-                    name={user.full_name}
+                    name={user.full_name || 'Duit Mana? user'}
                     url={user.avatar_url}
-                    colorIndex={user.full_name.length % 4}
+                    colorIndex={(user.full_name ?? '').length % 4}
                   />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium text-ink">{user.full_name}</p>
+                    <p className="truncate text-sm font-medium text-ink">
+                      {user.full_name || 'Duit Mana? user'}
+                    </p>
                   </div>
                   {status ? (
                     <span

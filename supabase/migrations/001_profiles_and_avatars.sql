@@ -25,6 +25,13 @@ create table if not exists public.profiles (
 comment on column public.profiles.preferences is
   'User app preferences as JSONB; shape documented in Profile.jsx getPreferences';
 
+-- Case-insensitive name index: the Add Friend search filters with
+-- ilike '%term%', which cannot use a plain btree index — this trigram
+-- index keeps profile search fast as the user base grows.
+create extension if not exists pg_trgm;
+create index if not exists profiles_full_name_trgm_idx
+  on public.profiles using gin (full_name gin_trgm_ops);
+
 -- ---------- auto-create profile on signup ----------
 -- The display name comes from the signup metadata (we pass it from the
 -- Register page as data.full_name).
