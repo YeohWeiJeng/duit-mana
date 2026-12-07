@@ -7,17 +7,20 @@
  * data until their modules' backend phases.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import {
+  ArrowRight,
   CalendarDays,
   Camera,
   Check,
+  ChevronDown,
   Download,
   Eye,
   EyeOff,
   Heart,
   ImagePlus,
   Lock,
+  MapPin,
   MessageCircle,
   Plus,
   Pencil,
@@ -75,6 +78,7 @@ async function findCategoryId(name, transactionType) {
 import { mockTransactions as transactions } from '../../data/mock'
 import {
   getUserPosts,
+  getPostPhotoUrl,
   getRecentTransactionsForPost,
   updatePost as updatePostInDb,
   deletePost as deletePostInDb,
@@ -447,7 +451,95 @@ function EditPostModal({ open, onClose, initial, onRequestConfirm, transactions:
   )
 }
 
-/** Compact "My Posts" row — expands inline to read the full content. */
+/** One image in a My Posts row: accepts a post-images storage path
+    (renders a signed URL) or a plain public URL, with graceful
+    fallback if it can't be loaded. Mirrors Community's PostGalleryImage. */
+function MyPostImage({ pathOrUrl, alt, className }) {
+  const isPath = pathOrUrl.startsWith('post-images/')
+  const [signedUrl, setSignedUrl] = useState(null)
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    if (!isPath) return
+    let cancelled = false
+    getPostPhotoUrl(pathOrUrl).then((url) => {
+      if (!cancelled) {
+        if (url) setSignedUrl(url)
+        else setFailed(true)
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [isPath, pathOrUrl])
+
+  if (failed) {
+    return (
+      <div
+        role="img"
+        aria-label={`${alt} (preview unavailable)`}
+        className={`flex items-center justify-center rounded-xl bg-primary-light/25 py-4 text-xs text-ink/50 ${className}`}
+      >
+        Photo unavailable
+      </div>
+    )
+  }
+
+  const src = isPath ? signedUrl : pathOrUrl
+  if (!src) {
+    return <div className={`animate-pulse rounded-xl bg-primary-light/30 ${className}`} />
+  }
+  return (
+    <img
+      src={src}
+      alt={alt}
+      loading="lazy"
+      onError={() => setFailed(true)}
+      className={`object-cover ${className}`}
+    />
+  )
+}
+
+/** Embedded transaction summary card — same design as the Community
+    feed's. Shows a lock pill when the amount is hidden; the amount is
+    only rendered when the post actually carries one (never RM 0.00). */
+function MyPostTransactionCard({ post }) {
+  return (
+    <div className="mt-3 rounded-2xl border border-primary-light/60 bg-primary-light/15 px-4 py-3">
+      <div className="flex items-start justify-between gap-3">
+        <span className="text-xs font-medium text-ink/55">
+          {post.transaction_category || 'Expense'}
+        </span>
+        {post.hide_amount ? (
+          <span className="flex shrink-0 items-center gap-1 rounded-full bg-ink/5 px-2 py-0.5 text-[11px] font-medium text-ink/50">
+            <Lock size={12} />
+            Hidden
+          </span>
+        ) : (
+          post.amount != null && (
+            <span className="shrink-0 text-base font-bold text-ink">
+              {formatCurrency(Number(post.amount))}
+            </span>
+          )
+        )}
+      </div>
+      <p className="mt-1 text-sm font-semibold text-ink">
+        {post.transaction_title || 'Shared transaction'}
+      </p>
+      {post.transaction_merchant && (
+        <p className="mt-1.5 flex items-center gap-1 text-xs text-ink/55">
+          <MapPin size={12} className="shrink-0" />
+          {post.transaction_merchant}
+        </p>
+      )}
+    </div>
+  )
+}
+
+/** "My Posts" row styled like the Community feed's cards. Collapsed it
+    shows a caption, thumbnail and clean meta footer; expanding reveals
+    the full photo gallery, the embedded transaction card and a link to
+    the feed. */
 function MyPostRow({ post, onEdit, onDelete }) {
   const [expanded, setExpanded] = useState(false)
   const date = new Date(post.created_at).toLocaleDateString('en-MY', {
@@ -455,56 +547,95 @@ function MyPostRow({ post, onEdit, onDelete }) {
     month: 'short',
     year: 'numeric',
   })
-  const metaParts = [
-    post.transaction_id && !post.hide_amount
-      ? `attached ${formatCurrency(Number(post.amount))}`
-      : null,
-    post.transaction_id && post.hide_amount ? 'amount hidden' : null,
-    !post.transaction_id ? 'text only' : null,
-  ].filter(Boolean)
+  const galleryPaths = (post.photos ?? []).map((p) => p.storage_path ?? p)
+  const paths = galleryPaths.length > 0 ? galleryPaths : post.image_url ? [post.image_url] : []
+  const thumb = paths[0]
+  const extraPhotos = Math.max(0, paths.length - 1)
+  const hasTransaction = !!post.transaction_id
 
   return (
-    <li className="px-4 py-3 transition hover:bg-primary-light/15">
+    <li className="px-4 py-4 transition hover:bg-primary-light/15">
       <div className="flex items-start gap-3">
-        {/* Compact thumbnail when the post carries a photo */}
-        {post.image_url && (
-          <img
-            src={post.image_url}
-            alt=""
-            loading="lazy"
-            className="h-12 w-12 shrink-0 rounded-xl object-cover"
-          />
-        )}
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          aria-expanded={expanded}
-          aria-label={`Toggle post from ${date}`}
-          className="min-w-0 flex-1 text-left"
-        >
-          <p
-            className={
-              expanded ? 'text-sm leading-relaxed text-ink' : 'truncate text-sm text-ink'
-            }
-          >
-            {post.content}
-          </p>
-          <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink/50">
-            <span>{date}</span>
-            <span aria-hidden="true">·</span>
-            {post.transaction_id && post.hide_amount && (
-              <Lock size={11} className="shrink-0" />
+        {/* Compact thumbnail with a +N badge when more photos exist */}
+        {thumb && (
+          <div className="relative shrink-0">
+            <MyPostImage
+              pathOrUrl={thumb}
+              alt={`Photo from post from ${date}`}
+              className="h-12 w-12 rounded-xl"
+            />
+            {extraPhotos > 0 && (
+              <span
+                aria-hidden="true"
+                className="absolute -bottom-1 -right-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold text-white shadow-card"
+              >
+                +{extraPhotos}
+              </span>
             )}
-            <span>{metaParts.join(' · ')}</span>
-            <span aria-hidden="true">·</span>
+          </div>
+        )}
+        <div className="min-w-0 flex-1">
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+            aria-label={`Toggle post from ${date}`}
+            className="block w-full text-left"
+          >
+            <p
+              className={`text-sm leading-relaxed text-ink ${
+                expanded ? '' : 'line-clamp-2'
+              }`}
+            >
+              {post.content}
+            </p>
+          </button>
+          {/* Status pill: only when a transaction is attached */}
+          {hasTransaction && (
+            <div className="mt-1.5">
+              {post.hide_amount ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-ink/5 px-2 py-0.5 text-[11px] font-medium text-ink/50">
+                  <Lock size={11} />
+                  Amount hidden
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-primary-light/25 px-2 py-0.5 text-[11px] font-medium text-ink/60">
+                  {post.transaction_category || 'Expense'}
+                  {post.amount != null && (
+                    <>
+                      <span aria-hidden="true" className="text-ink/30">·</span>
+                      <span className="font-semibold text-ink">
+                        {formatCurrency(Number(post.amount))}
+                      </span>
+                    </>
+                  )}
+                </span>
+              )}
+            </div>
+          )}
+          {/* Meta footer: date · likes · comments, plus the expand chevron */}
+          <div className="mt-2 flex items-center gap-3 text-xs text-ink/50">
+            <span>{date}</span>
             <span className="flex items-center gap-1">
-              <Heart size={11} /> {post.like_count}
+              <Heart size={11} className="text-ink/40" /> {post.like_count}
             </span>
             <span className="flex items-center gap-1">
-              <MessageCircle size={11} /> {post.comment_count}
+              <MessageCircle size={11} className="text-ink/40" /> {post.comment_count}
             </span>
-          </p>
-        </button>
+            <button
+              type="button"
+              onClick={() => setExpanded((v) => !v)}
+              aria-expanded={expanded}
+              aria-label={`${expanded ? 'Collapse' : 'Expand'} post from ${date}`}
+              className="ml-auto flex h-6 w-6 items-center justify-center rounded-full text-ink/40 transition hover:bg-primary-light/40 hover:text-ink"
+            >
+              <ChevronDown
+                size={14}
+                className={`transition-transform ${expanded ? 'rotate-180' : ''}`}
+              />
+            </button>
+          </div>
+        </div>
         <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
@@ -524,6 +655,42 @@ function MyPostRow({ post, onEdit, onDelete }) {
           </button>
         </div>
       </div>
+
+      {/* Expanded: full gallery + transaction card + feed link */}
+      {expanded && (
+        <div className="mt-3 ml-0 sm:ml-[60px]">
+          {paths.length > 1 ? (
+            <div className="grid grid-cols-2 gap-2" aria-label={`Photos from post from ${date}`}>
+              {paths.map((pathOrUrl, i) => (
+                <MyPostImage
+                  key={pathOrUrl}
+                  pathOrUrl={pathOrUrl}
+                  alt={`Photo ${i + 1} of ${paths.length} from post from ${date}`}
+                  className="h-40 w-full"
+                />
+              ))}
+            </div>
+          ) : paths.length === 1 ? (
+            <MyPostImage
+              pathOrUrl={paths[0]}
+              alt={`Photo from post from ${date}`}
+              className="max-h-64 w-full rounded-xl"
+            />
+          ) : null}
+
+          {hasTransaction && <MyPostTransactionCard post={post} />}
+
+          <div className="mt-3 flex items-center justify-end border-t border-primary-light/40 pt-2">
+            <Link
+              to={`/community?post=${post.id}`}
+              className="flex items-center gap-1 text-xs font-semibold text-primary transition hover:text-primary/80"
+            >
+              Open in Community
+              <ArrowRight size={12} />
+            </Link>
+          </div>
+        </div>
+      )}
     </li>
   )
 }
@@ -1807,13 +1974,29 @@ export default function Profile() {
           aria-labelledby="myposts-heading"
           className="overflow-hidden rounded-card border border-primary-light/60 bg-white shadow-card"
         >
-          <div className="border-b border-primary-light/50 bg-primary-light/20 px-4 py-2">
+          <div className="flex items-center justify-between gap-2 border-b border-primary-light/50 bg-primary-light/20 px-4 py-2">
             <h2
               id="myposts-heading"
               className="text-xs font-semibold uppercase tracking-wide text-ink/60"
             >
               My Posts {posts !== null && `(${mine.length})`}
             </h2>
+            <Link
+              to="/community"
+              className="flex shrink-0 items-center gap-1 text-xs font-semibold text-primary transition hover:text-primary/80"
+            >
+              View Feed
+              <ArrowRight size={12} />
+            </Link>
+            {mine.length > 0 && (
+              <Link
+                to={`/community?post=${mine[0].id}`}
+                className="hidden shrink-0 items-center gap-1 text-xs font-semibold text-ink/50 transition hover:text-primary sm:flex"
+              >
+                Latest post
+                <ArrowRight size={12} />
+              </Link>
+            )}
           </div>
 
           {postError && (
@@ -2004,13 +2187,13 @@ export default function Profile() {
         </Modal>
 
         {/* Edit post modal (shared composer with initial prefill).
-            Closed as soon as the draft moves to the confirm dialog so the
-            two modal layers never stack — on slow CI boxes a stacked
-            overlay can intercept the confirm click before React commits
-            the dialog's disabled state, silently dropping the save. */}
-        {editingPost && !editDraft && (
+            Kept mounted while a draft awaits confirmation but hidden
+            (`open={!editDraft}`), so the two modal layers never stack
+            visually AND the user's draft (content, attachment, pending
+            photo) survives when the save fails and the form re-opens. */}
+        {editingPost && (
           <EditPostModal
-            open
+            open={!editDraft}
             onClose={() => setEditingPost(null)}
             initial={editingPost}
             onRequestConfirm={setEditDraft}

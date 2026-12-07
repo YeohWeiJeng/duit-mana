@@ -4,6 +4,7 @@
  * (Step 5). Likes/comments stay local until Steps 6/7.
  */
 import { useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { Camera, Check, Heart, ImagePlus, Loader2, Lock, MapPin, MessageCircle, Search, Send, X } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
 import Modal from '../../components/common/Modal'
@@ -466,7 +467,7 @@ function EditPhotoModal({
   )
 }
 
-function PostCard({ post, currentUserId, onCommentAdded, onPhotoChanged }) {
+function PostCard({ post, currentUserId, highlighted, onCommentAdded, onPhotoChanged }) {
   // Step 6: real likes. `post.liked`/`post.like_count` come from Supabase
   // (getFeedPosts). Local state mirrors them so the optimistic toggle can
   // update instantly and roll back if the server rejects it.
@@ -597,8 +598,13 @@ function PostCard({ post, currentUserId, onCommentAdded, onPhotoChanged }) {
 
   return (
     <article
+      id={`post-${post.id}`}
       aria-label={`Post by ${post.author_name}`}
-      className="rounded-card border border-primary-light/60 bg-white p-5 shadow-card"
+      className={`scroll-mt-24 rounded-card border bg-white p-5 shadow-card transition ${
+        highlighted
+          ? 'border-primary ring-2 ring-primary/30'
+          : 'border-primary-light/60'
+      }`}
     >
       <div className="flex items-center gap-3">
         <Avatar
@@ -1241,6 +1247,10 @@ function NewPostModal({
 
 export default function Community() {
   const { user, profile, loading: authLoading } = useAuth()
+  // Deep link from Profile ("Open in Community"): ?post=<id> scrolls that
+  // post into view and highlights it for a few seconds.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const highlightedPostId = searchParams.get('post')
   // Live feed: null = still loading, [] = loaded but empty.
   const [posts, setPosts] = useState(null)
   const [feedError, setFeedError] = useState(null)
@@ -1280,6 +1290,23 @@ export default function Community() {
     if (error) setFeedError(error)
     else setPosts(data)
   }
+
+  // Deep-linked post: once the feed has rendered, scroll it into view and
+  // clear the ?post= param so a later manual visit doesn't re-highlight.
+  useEffect(() => {
+    if (!highlightedPostId || posts === null) return
+    const el = document.getElementById(`post-${highlightedPostId}`)
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      const timer = setTimeout(() => setSearchParams({}, { replace: true }), 4000)
+      return () => clearTimeout(timer)
+    }
+    // Post not in the feed (e.g. friends-only visibility changed) — clean
+    // the URL after a short wait so we don't loop waiting for it.
+    const timer = setTimeout(() => setSearchParams({}, { replace: true }), 2500)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-run only when the feed or target changes
+  }, [highlightedPostId, posts])
 
   // TC-FD-05: the composer hands over its draft; run on confirm. The
   // loading spinner covers the photo upload (if any) + createPost +
@@ -1420,6 +1447,7 @@ export default function Community() {
             key={post.id}
             post={post}
             currentUserId={user?.id}
+            highlighted={post.id === highlightedPostId}
             onCommentAdded={() => setToast({ message: 'Comment added', tone: 'success' })}
             onPhotoChanged={async (message) => {
               await refreshFeed()

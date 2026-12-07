@@ -65,6 +65,10 @@ vi.mock('../services/socialService', async (importOriginal) => {
     deletePostImage: vi.fn().mockResolvedValue({ data: null, error: null }),
     extractStoragePathFromUrl: vi.fn(() => null),
     deletePost: vi.fn().mockResolvedValue({ data: null, error: null }),
+    // Signed-URL resolution for post-images storage paths (My Posts gallery)
+    getPostPhotoUrl: vi.fn(async (path) =>
+      path?.startsWith('post-images/') ? `https://signed.example/${path}` : null
+    ),
   }
 })
 
@@ -108,12 +112,17 @@ function resetProfileData() {
       id: 'mp-2', author_id: MOCK_USER.id, author_name: 'Shou Xian', avatar_url: null,
       content: 'Weekly mamak session with the housemates.',
       transaction_id: 'tx-2', hide_amount: false, amount: '12.00',
+      transaction_title: 'Mamak supper', transaction_category: 'Food & Drinks',
+      transaction_merchant: 'Restoran Murni',
       like_count: 5, comment_count: 2, created_at: new Date().toISOString(),
     },
     {
       id: 'mp-3', author_id: MOCK_USER.id, author_name: 'Shou Xian', avatar_url: null,
       content: "Monthly Touch 'n Go top-up — hidden amount, sad wallet.",
       transaction_id: 'tx-3', hide_amount: true, amount: null,
+      transaction_title: "Touch 'n Go top-up", transaction_category: 'Transport',
+      transaction_merchant: null,
+      photos: ['post-images/u1/topup-1.jpg', 'post-images/u1/topup-2.jpg'],
       like_count: 3, comment_count: 0, created_at: new Date().toISOString(),
     },
   ]
@@ -210,7 +219,7 @@ describe('Profile page', () => {
     await renderProfileAsUser()
 
     await user.click(screen.getAllByLabelText('Edit post')[0])
-    const dialog = screen.getByRole('dialog', { name: 'Edit Post' })
+    const dialog = await screen.findByRole('dialog', { name: 'Edit Post' })
     // Prefilled with the post's content
     const textarea = within(dialog).getByLabelText(/what's on your mind/i)
     expect(textarea.value.length).toBeGreaterThan(10)
@@ -253,7 +262,7 @@ describe('Profile page', () => {
     await renderProfileAsUser()
 
     await user.click(screen.getAllByLabelText('Edit post')[0])
-    const dialog = screen.getByRole('dialog', { name: 'Edit Post' })
+    const dialog = await screen.findByRole('dialog', { name: 'Edit Post' })
 
     // Current photo preview + controls are present
     expect(within(dialog).getByRole('img', { name: /current or pending photo/i })).toHaveAttribute(
@@ -341,6 +350,61 @@ describe('Profile page', () => {
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     // Success toast
     expect(await screen.findByText(/post deleted/i)).toBeInTheDocument()
+  })
+
+  it('expands a post to show its transaction card and hides RM 0.00', async () => {
+    const user = userEvent.setup()
+    await renderProfileAsUser()
+
+    // Collapsed: attached transaction shows a category·amount pill, and a
+    // post with no amount NEVER renders RM 0.00 anywhere.
+    expect(screen.getByText(/food & drinks/i)).toBeInTheDocument()
+    expect(screen.getByText('RM 12.00')).toBeInTheDocument()
+    expect(screen.queryByText('RM 0.00')).not.toBeInTheDocument()
+    expect(screen.queryByText(/text only/i)).not.toBeInTheDocument()
+
+    // Expand mp-2 (mamak post): full transaction card with merchant
+    const mamakRow = screen.getByText(/weekly mamak session/i).closest('li')
+    await user.click(within(mamakRow).getByLabelText(/toggle post from/i))
+    const card = screen.getByText('Mamak supper').closest('div.rounded-2xl')
+    expect(within(card).getByText('Food & Drinks')).toBeInTheDocument()
+    expect(within(card).getByText('RM 12.00')).toBeInTheDocument()
+    expect(within(card).getByText('Restoran Murni')).toBeInTheDocument()
+    expect(screen.getByText(/open in community/i)).toBeInTheDocument()
+  })
+
+  it('expands a hidden-amount post with a multi-photo gallery', async () => {
+    const user = userEvent.setup()
+    await renderProfileAsUser()
+
+    // Collapsed: hidden pill + thumbnail (signed URL resolves async) with +N badge
+    const hiddenPill = screen.getByText(/amount hidden/i)
+    expect(hiddenPill).toBeInTheDocument()
+    const row = hiddenPill.closest('li')
+    expect(await within(row).findByAltText(/photo from post from/i)).toBeInTheDocument()
+    expect(within(row).getByText('+1')).toBeInTheDocument()
+
+    // Expand: both photos resolve from post-images storage paths
+    await user.click(within(row).getByLabelText(/toggle post from/i))
+    const gallery = within(row).getByLabelText(/photos from post from/i)
+    const images = within(gallery).getAllByRole('img')
+    expect(images).toHaveLength(2)
+    expect(images[0]).toHaveAttribute('src', 'https://signed.example/post-images/u1/topup-1.jpg')
+    expect(images[1]).toHaveAttribute('src', 'https://signed.example/post-images/u1/topup-2.jpg')
+    // Transaction card keeps the layout but swaps the amount for the lock pill
+    expect(within(row).getAllByText(/hidden/i).length).toBeGreaterThan(0)
+    expect(within(row).getByText("Touch 'n Go top-up")).toBeInTheDocument()
+    expect(within(row).queryByText('RM 0.00')).not.toBeInTheDocument()
+    expect(within(row).getByText(/open in community/i)).toBeInTheDocument()
+  })
+
+  it('shows a View Feed link in the My Posts header', async () => {
+    await renderProfileAsUser()
+    expect(screen.getByText(/my posts \(3\)/i)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /view feed/i })).toHaveAttribute(
+      'href',
+      '/community'
+    )
   })
 
   it('saves the discreet mode preference to Supabase with auto-save', async () => {

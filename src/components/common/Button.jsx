@@ -33,7 +33,7 @@ export default function Button({
   ...rest
 }) {
   const classes = [
-    'inline-flex items-center justify-center rounded-xl font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary',
+    'inline-flex items-center justify-center whitespace-nowrap rounded-xl font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary',
     VARIANTS[variant],
     SIZES[size],
     disabled || loading ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer',
