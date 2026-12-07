@@ -22,7 +22,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { AlertTriangle, ChevronDown } from 'lucide-react'
+import { AlertTriangle } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
 import Dropdown from '../../components/common/Dropdown'
 import Button from '../../components/common/Button'

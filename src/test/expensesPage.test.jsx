@@ -123,9 +123,6 @@ describe('Expenses list page', () => {
     }).length
   }
 
-  // Ages of the 7 mock transactions (see transactions.json)
-  const AGES = [0, 0, 1, 1, 2, 3, 4]
-
   it('renders search, filter tabs and all transactions by default (All Time)', async () => {
     render(withProviders(<Expenses />))
     await screen.findByText('Nasi lemak + iced tea at Mamak')

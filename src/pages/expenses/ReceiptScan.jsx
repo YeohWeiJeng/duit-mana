@@ -9,7 +9,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { CheckCircle2, FileImage, ScanLine, Sparkles, Loader2 } from 'lucide-react'
+import { CheckCircle2, FileImage, ScanLine, Sparkles } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
 import Button from '../../components/common/Button'
 import { getAccounts } from '../../services/accountService'
@@ -148,7 +148,6 @@ export default function ReceiptScan() {
           : '',
         total: result.total ?? '',
         date: result.date ?? nowLocal(),
-        merchant: result.merchant ?? '',
         items: result.items ?? [],
         suggestedCategory: result.suggestedCategory,
         confidence: result.confidence,

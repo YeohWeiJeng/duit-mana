@@ -624,13 +624,18 @@ export default function Profile() {
 
   useEffect(() => {
     let cancelled = false
-    reloadAccounts().catch(() => {
-      if (!cancelled) setAccounts([])
-    })
+    Promise.all([getAccounts(), getTransactions()])
+      .then(([acctRows, txRows]) => {
+        if (cancelled) return
+        setAccounts(acctRows)
+        setBalances(computeBalances(acctRows, txRows))
+      })
+      .catch(() => {
+        if (!cancelled) setAccounts([])
+      })
     return () => {
       cancelled = true
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   useEffect(() => subscribe(setPosts), [])

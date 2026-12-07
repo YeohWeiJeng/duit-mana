@@ -90,7 +90,6 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
 
   useEffect(() => {
     if (!open) return
-    setError('')
     getAccounts()
       .then(setAccounts)
       .catch(() => setAccounts([]))
@@ -98,6 +97,12 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
       .then(setCategories)
       .catch(() => setCategories([]))
   }, [open])
+
+  // Clear validation errors when the modal closes (also re-seed paths)
+  function handleClose() {
+    setError('')
+    onClose?.()
+  }
 
   function setField(key, value) {
     setForm((f) => ({ ...f, [key]: value }))
@@ -162,7 +167,7 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
           }
         }
       }
-      onClose()
+      handleClose()
       setForm(formFrom(null))
       setSeedKey(null)
       onSaved?.(saved)
@@ -176,7 +181,7 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={handleClose}
       title={editing ? 'Edit Transaction' : 'Add Transaction'}
       maxWidth="max-w-md"
     >
@@ -509,7 +514,7 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
         )}
 
         <div className="flex gap-2 pt-1">
-          <Button type="button" variant="secondary" className="flex-1" onClick={onClose}>
+          <Button type="button" variant="secondary" className="flex-1" onClick={handleClose}>
             Cancel
           </Button>
           <Button type="submit" className="flex-1" disabled={saving}>

@@ -1,6 +1,6 @@
 import { useRef, useEffect } from 'react'
 import { Link } from 'react-router-dom'
-import { Heart, MessageCircle, UserPlus, Users } from 'lucide-react'
+import { Heart, MessageCircle, UserPlus } from 'lucide-react'
 import { mockNotifications } from '../../data/mock'
 
 const TYPE_CONFIG = {

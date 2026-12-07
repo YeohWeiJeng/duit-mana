@@ -193,20 +193,28 @@ export default function Expenses() {
     if (prefill) navigate('.', { replace: true, state: null })
   }
 
-  const load = useCallback(async () => {
-    setLoading(true)
-    setLoadError('')
-    try {
-      setTransactions(await getTransactions())
-    } catch (err) {
-      setLoadError(err.message ?? 'Could not load transactions.')
-    } finally {
-      setLoading(false)
+  const load = useCallback(() => {
+    let cancelled = false
+    getTransactions()
+      .then((rows) => {
+        if (cancelled) return
+        setTransactions(rows)
+        setLoadError('')
+      })
+      .catch((err) => {
+        if (!cancelled) setLoadError(err.message ?? 'Could not load transactions.')
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
     }
   }, [])
 
   useEffect(() => {
-    load()
+    const cancelLoad = load()
+    return cancelLoad
   }, [load])
 
   // Register the Add Transaction modal as this page's mobile FAB action
