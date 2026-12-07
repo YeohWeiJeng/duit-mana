@@ -27,7 +27,10 @@ import {
   getFriendOptions,
   inviteMember,
   cancelInvitation,
+  sumItems,
 } from '../../services/groupService'
+import { getAccounts } from '../../services/accountService'
+import { getCategories } from '../../services/expenseService'
 import { formatCurrency } from '../../utils/formatCurrency'
 
 const EXPENSES_PER_PAGE_DESKTOP = 4
@@ -101,100 +104,194 @@ function suggestSettlements(members) {
 /* ---------------- Add expense modal ---------------- */
 
 function AddExpenseModal({ open, onClose, group, myUserId, onSaved }) {
-  const [description, setDescription] = useState('')
-  const [amount, setAmount] = useState('')
+  const [title, setTitle] = useState('')
+  const [categoryId, setCategoryId] = useState('')
+  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 16))
   const myMember = group.members.find((m) => m.user_id === myUserId)
   const [payerId, setPayerId] = useState(myMember?.id ?? '')
-  const [splitMode, setSplitMode] = useState('equal')
-  // Custom amounts keyed by member id (strings bound to inputs).
-  const [custom, setCustom] = useState({})
-  // Pending invitees are included by default (the owner expects them to
-  // join); declined members are excluded from new expenses.
-  const activeMembers = group.members.filter((m) => m.role !== 'declined')
-  const [participants, setParticipants] = useState(
-    () => new Set(activeMembers.filter((m) => m.role !== 'declined').map((m) => m.id))
-  )
+  const [payerAccountId, setPayerAccountId] = useState('')
+  const [myAccounts, setMyAccounts] = useState([])
+  const [categories, setCategories] = useState([])
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
 
-  const splitMembers = activeMembers.filter((m) => participants.has(m.id))
+  // Split mode: 'equal' | 'custom' | 'items'
+  const [splitMode, setSplitMode] = useState('equal')
+  const [totalInput, setTotalInput] = useState('')
+  // Custom per-member amounts (strings bound to inputs)
+  const [customAmounts, setCustomAmounts] = useState({})
+  // Excluded members (equal mode) — Set of member ids
+  const [excluded, setExcluded] = useState(() => new Set())
 
-  function equalShares() {
-    const perHead = Number(amount) / splitMembers.length
-    return splitMembers.map((m) => ({
-      member_id: m.id,
-      amount: Math.round(perHead * 100) / 100,
-    }))
+  // Per-member editor state (items mode): { memberId, items, description }.
+  // Re-seeded whenever the group's member list changes (e.g. a guest is
+  // added), so new members are always expensable.
+  const membersKey = group.members.map((m) => m.id).join(',')
+  const [entriesKey, setEntriesKey] = useState(membersKey)
+  const [memberEntries, setMemberEntries] = useState(() =>
+    group.members
+      .filter((m) => m.role !== 'declined')
+      .map((m) => ({ member_id: m.id, items: [], description: '' }))
+  )
+  if (membersKey !== entriesKey) {
+    setEntriesKey(membersKey)
+    setMemberEntries(
+      group.members
+        .filter((m) => m.role !== 'declined')
+        .map((m) => ({ member_id: m.id, items: [], description: '' }))
+    )
   }
 
-  function customShares() {
-    return splitMembers.map((m) => ({
-      member_id: m.id,
-      amount: Number(custom[m.id] ?? 0),
-    }))
+  useEffect(() => {
+    if (!open) return
+    getAccounts().then(setMyAccounts).catch(() => setMyAccounts([]))
+    getCategories().then(setCategories).catch(() => setCategories([]))
+  }, [open])
+
+  const eligible = memberEntries.filter((e) => {
+    const m = group.members.find((mm) => mm.id === e.member_id)
+    return m && m.role !== 'declined'
+  })
+
+  // Mode-specific derived values
+  const itemsIncluded = memberEntries.filter((e) => sumItems(e.items) > 0)
+  const itemsTotal = itemsIncluded.reduce((sum, e) => sum + sumItems(e.items), 0)
+  const equalMembers = eligible.filter((e) => !excluded.has(e.member_id))
+  const equalTotal = Number(totalInput) || 0
+  const equalPerHead =
+    equalMembers.length > 0
+      ? Math.round((equalTotal / equalMembers.length) * 100) / 100
+      : 0
+  const customTotal = eligible.reduce(
+    (sum, e) => sum + (Number(customAmounts[e.member_id]) || 0),
+    0
+  )
+  const customValid =
+    eligible.length > 0 &&
+    Math.abs(customTotal - equalTotal) < 0.005 &&
+    eligible.every((e) => Number(customAmounts[e.member_id]) > 0)
+
+  // The effective total + the members participating (per mode)
+  const total =
+    splitMode === 'items'
+      ? itemsTotal
+      : splitMode === 'custom'
+        ? customTotal
+        : equalTotal
+  const members = (() => {
+    if (splitMode === 'items') {
+      return itemsIncluded.map((e) => ({
+        member_id: e.member_id,
+        items: e.items,
+        description: e.description,
+        account_id: e.member_id === myMember?.id ? payerAccountId : null,
+      }))
+    }
+    if (splitMode === 'custom') {
+      return eligible.map((e) => ({
+        member_id: e.member_id,
+        items: [],
+        description: '',
+        amount: Number(customAmounts[e.member_id] ?? 0).toFixed(2),
+        account_id: e.member_id === myMember?.id ? payerAccountId : null,
+      }))
+    }
+    // equal: each included member carries their per-head share; the LAST
+    // member absorbs the rounding remainder so shares sum EXACTLY to the
+    // total (12 → 6 + 6, or 10 ÷ 3 → 3.33 + 3.33 + 3.34).
+    return equalMembers.map((e, i) => {
+      const isLast = i === equalMembers.length - 1
+      const amount = isLast
+        ? Math.round((equalTotal - equalPerHead * (equalMembers.length - 1)) * 100) / 100
+        : equalPerHead
+      return {
+        member_id: e.member_id,
+        items: [],
+        description: '',
+        amount: amount.toFixed(2),
+        account_id: e.member_id === myMember?.id ? payerAccountId : null,
+      }
+    })
+  })()
+
+  function setEntry(memberId, patch) {
+    setMemberEntries((entries) =>
+      entries.map((e) => (e.member_id === memberId ? { ...e, ...patch } : e))
+    )
   }
 
-  function reset() {
-    setDescription('')
-    setAmount('')
-    setPayerId(myMember?.id ?? '')
-    setSplitMode('equal')
-    setCustom({})
-    setParticipants(new Set(activeMembers.map((m) => m.id)))
-    setError('')
+  function addItem(memberId) {
+    const entry = memberEntries.find((e) => e.member_id === memberId)
+    setEntry(memberId, {
+      items: [...entry.items, { name: '', price: '' }],
+    })
+  }
+
+  function setItem(memberId, idx, patch) {
+    const entry = memberEntries.find((e) => e.member_id === memberId)
+    setEntry(memberId, {
+      items: entry.items.map((it, i) => (i === idx ? { ...it, ...patch } : it)),
+    })
+  }
+
+  function removeItem(memberId, idx) {
+    const entry = memberEntries.find((e) => e.member_id === memberId)
+    setEntry(memberId, { items: entry.items.filter((_, i) => i !== idx) })
   }
 
   async function submit(e) {
     e.preventDefault()
     setError('')
 
-    const amountNumber = Number(amount)
-    if (!description.trim()) {
-      setError('Please describe the expense.')
+    if (!title.trim()) {
+      setError('Please enter a title.')
       return
     }
-    if (!amount || Number.isNaN(amountNumber) || amountNumber <= 0) {
-      setError('Please enter a valid amount.')
+    if (!categoryId) {
+      setError('Please pick a category.')
       return
     }
-    if (splitMembers.length === 0) {
-      setError('At least one member must share this expense.')
+    if (!payerId) {
+      setError('Please choose who paid.')
       return
     }
-
-    let splits
+    if (splitMode === 'items' && members.length === 0) {
+      setError('Every included member needs at least one priced item.')
+      return
+    }
     if (splitMode === 'equal') {
-      splits = equalShares()
-      const rounding = amountNumber - splits.reduce((t, s) => t + s.amount, 0)
-      if (Math.abs(rounding) > 0.02 * splits.length) {
-        setError('Something went wrong with the equal split. Please try again.')
+      if (equalTotal <= 0) {
+        setError('Please enter the total amount.')
         return
       }
-    } else {
-      splits = customShares()
-      const total = splits.reduce((t, s) => t + s.amount, 0)
-      if (splits.some((s) => Number.isNaN(s.amount) || s.amount < 0)) {
-        setError('Custom shares must be zero or positive numbers.')
+      if (equalMembers.length === 0) {
+        setError('At least one member must share this expense.')
         return
       }
-      if (Math.abs(total - amountNumber) > 0.005) {
-        setError(
-          `Custom shares add up to RM ${total.toFixed(2)} but the expense is RM ${amountNumber.toFixed(2)}.`
-        )
-        return
-      }
+    }
+    if (splitMode === 'custom' && !customValid) {
+      setError(
+        `Assigned amounts must all be positive and add up to RM ${equalTotal.toFixed(2)} (currently RM ${customTotal.toFixed(2)}).`
+      )
+      return
+    }
+    // The payer must be one of the participating members (they front the bill)
+    if (!members.some((e) => e.member_id === payerId)) {
+      setError('The payer must also share this expense.')
+      return
     }
 
     setSaving(true)
     try {
       await addGroupExpense(group.id, {
+        title: title.trim(),
+        categoryId,
         payerMemberId: payerId,
-        description: description.trim(),
-        amount: amountNumber,
+        payerAccountId,
+        date,
         splitMode,
-        splits,
+        members,
       })
-      reset()
       onClose()
       onSaved?.()
     } catch (err) {
@@ -206,9 +303,12 @@ function AddExpenseModal({ open, onClose, group, myUserId, onSaved }) {
 
   const inputClass =
     'w-full rounded-xl border border-primary-light bg-white px-4 py-2.5 text-sm text-ink placeholder-ink/40 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20'
+  const memberById = (id) => group.members.find((m) => m.id === id)
+  const nameOf = (m) => (m.user_id === myUserId ? 'You' : m.display_name)
+  const fmt = (v) => formatCurrency(Number(v ?? 0))
 
   return (
-    <Modal open={open} onClose={onClose} title="Add Group Expense" maxWidth="max-w-md">
+    <Modal open={open} onClose={onClose} title="Add Group Expense" maxWidth="max-w-lg">
       <form onSubmit={submit} className="space-y-4">
         {error && (
           <div
@@ -220,65 +320,66 @@ function AddExpenseModal({ open, onClose, group, myUserId, onSaved }) {
         )}
 
         <div>
-          <label htmlFor="ge-desc" className="mb-1 block text-sm font-medium text-ink/80">
-            Description
+          <label htmlFor="ge-title" className="mb-1 block text-sm font-medium text-ink/80">
+            Title
           </label>
           <input
-            id="ge-desc"
+            id="ge-title"
             type="text"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="e.g. Dinner at Teoheng"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="e.g. Dinner at Restaurant Teoheng"
             className={inputClass}
           />
         </div>
 
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label htmlFor="ge-amount" className="mb-1 block text-sm font-medium text-ink/80">
-              Amount (RM)
-            </label>
-            <input
-              id="ge-amount"
-              type="number"
-              min="0"
-              step="0.01"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              placeholder="0.00"
-              className={inputClass}
-            />
-          </div>
-          <div>
-            <label htmlFor="ge-payer" className="mb-1 block text-sm font-medium text-ink/80">
-              Paid by
+            <label htmlFor="ge-category" className="mb-1 block text-sm font-medium text-ink/80">
+              Category
             </label>
             <select
-              id="ge-payer"
-              value={payerId}
-              onChange={(e) => setPayerId(e.target.value)}
+              id="ge-category"
+              value={categoryId}
+              onChange={(e) => setCategoryId(e.target.value)}
               className={inputClass}
             >
-              {activeMembers.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.user_id === myUserId ? 'You' : m.display_name}
-                </option>
-              ))}
+              <option value="">Choose a category</option>
+              {(categories ?? [])
+                .filter((c) => c.transaction_type === 'expense')
+                .map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
             </select>
+          </div>
+          <div>
+            <label htmlFor="ge-date" className="mb-1 block text-sm font-medium text-ink/80">
+              Date &amp; time
+            </label>
+            <input
+              id="ge-date"
+              type="datetime-local"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              className={inputClass}
+            />
           </div>
         </div>
 
         {/* Split mode tabs */}
         <div>
-          <p className="mb-1 text-sm font-medium text-ink/80">Split</p>
+          <p className="mb-1 text-sm font-medium text-ink/80">How to split</p>
           <div
             role="tablist"
             aria-label="Split mode"
-            className="grid grid-cols-2 gap-1 rounded-2xl bg-primary-light/25 p-1"
+            className="grid grid-cols-3 gap-1 rounded-2xl bg-primary-light/25 p-1"
           >
             {[
-              { value: 'equal', label: 'Equally' },
-              { value: 'custom', label: 'Custom amounts' },
+              { value: 'equal', label: 'Total ÷ equal' },
+              { value: 'custom', label: 'Assign amounts' },
+              { value: 'items', label: 'Per-member items' },
             ].map((tab) => (
               <button
                 key={tab.value}
@@ -286,7 +387,7 @@ function AddExpenseModal({ open, onClose, group, myUserId, onSaved }) {
                 role="tab"
                 aria-selected={splitMode === tab.value}
                 onClick={() => setSplitMode(tab.value)}
-                className={`rounded-xl px-2 py-2 text-sm font-semibold transition ${
+                className={`rounded-xl px-2 py-2 text-xs font-semibold transition ${
                   splitMode === tab.value ? 'bg-primary text-white' : 'text-ink/60 hover:text-ink'
                 }`}
               >
@@ -296,72 +397,260 @@ function AddExpenseModal({ open, onClose, group, myUserId, onSaved }) {
           </div>
         </div>
 
-        {/* Participants + per-member shares */}
-        <div className="rounded-2xl border border-primary-light bg-primary-light/10 p-3">
-          <ul className="space-y-2">
-            {activeMembers.map((m) => {
-              const checked = participants.has(m.id)
-              const share =
-                splitMode === 'equal'
-                  ? checked && splitMembers.length > 0
-                    ? Number(amount) / splitMembers.length
-                    : 0
-                  : Number(custom[m.user_id] ?? 0)
+        {splitMode !== 'items' && (
+          <div>
+            <label htmlFor="ge-total" className="mb-1 block text-sm font-medium text-ink/80">
+              Total amount (RM)
+            </label>
+            <input
+              id="ge-total"
+              type="number"
+              min="0"
+              step="0.01"
+              value={totalInput}
+              onChange={(e) => setTotalInput(e.target.value)}
+              placeholder="0.00"
+              className={inputClass}
+            />
+            {splitMode === 'equal' && equalMembers.length > 0 && equalTotal > 0 && (
+              <p className="mt-1 text-xs text-ink/50">
+                {equalMembers.length} member{equalMembers.length === 1 ? '' : 's'} sharing ·{' '}
+                <span className="font-semibold">{fmt(equalPerHead)}</span> each
+                {excluded.size > 0 && ' (excluded members pay nothing)'}
+              </p>
+            )}
+            {splitMode === 'custom' && equalTotal > 0 && (
+              <p
+                className={`mt-1 text-xs ${
+                  customValid ? 'text-income' : 'text-expense'
+                }`}
+              >
+                Assigned so far: {fmt(customTotal)} of {fmt(equalTotal)}
+                {customValid ? ' ✓' : ' — must add up exactly'}
+              </p>
+            )}
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label htmlFor="ge-payer" className="mb-1 block text-sm font-medium text-ink/80">
+              Paid by (fronted the bill)
+            </label>
+            <select
+              id="ge-payer"
+              value={payerId}
+              onChange={(e) => setPayerId(e.target.value)}
+              className={inputClass}
+            >
+              {group.members
+                .filter((m) => m.role !== 'declined')
+                .map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {nameOf(m)}
+                  </option>
+                ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="ge-payer-account" className="mb-1 block text-sm font-medium text-ink/80">
+              From payer&apos;s account
+            </label>
+            <select
+              id="ge-payer-account"
+              value={payerAccountId}
+              onChange={(e) => setPayerAccountId(e.target.value)}
+              className={inputClass}
+            >
+              <option value="">Choose account</option>
+              {myAccounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+            <p className="mt-1 text-xs text-ink/50">
+              Only the payer&apos;s account moves money — the full bill leaves it.
+            </p>
+          </div>
+        </div>
+
+        {/* Equal mode: pick who shares */}
+        {splitMode === 'equal' && (
+          <div className="space-y-1.5 rounded-2xl border border-primary-light bg-primary-light/10 p-3">
+            {eligible.map((entry) => {
+              const m = memberById(entry.member_id)
+              const isIn = !excluded.has(entry.member_id)
               return (
-                <li key={m.user_id} className="flex items-center gap-2">
+                <label
+                  key={entry.member_id}
+                  className="flex items-center gap-2 rounded-xl bg-white px-3 py-2 text-sm"
+                >
                   <input
                     type="checkbox"
-                    checked={checked}
-                    onChange={(e) => {
-                      setParticipants((prev) => {
+                    checked={isIn}
+                    onChange={(e) =>
+                      setExcluded((prev) => {
                         const next = new Set(prev)
-                        if (e.target.checked) next.add(m.id)
-                        else next.delete(m.id)
+                        if (e.target.checked) next.delete(entry.member_id)
+                        else next.add(entry.member_id)
                         return next
                       })
-                    }}
-                    aria-label={`Include ${m.display_name} in split`}
+                    }
+                    aria-label={`Include ${nameOf(m)} in split`}
                     className="h-4 w-4 shrink-0 accent-primary"
                   />
                   <Avatar name={m.display_name} colorIndex={m.display_name.length % 4} />
-                  <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
-                    {m.user_id === myUserId ? 'You' : m.display_name}
+                  <span className="min-w-0 flex-1 truncate font-medium text-ink">
+                    {nameOf(m)}
                   </span>
-                  {splitMode === 'equal' ? (
-                    <span className="text-sm font-semibold text-ink/70">
-                      {checked ? formatCurrency(share) : '—'}
-                    </span>
-                  ) : (
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={custom[m.id] ?? ''}
-                      onChange={(e) =>
-                        setCustom((prev) => ({ ...prev, [m.id]: e.target.value }))
-                      }
-                      disabled={!checked}
-                      aria-label={`Amount for ${m.display_name}`}
-                      placeholder="0.00"
-                      className="w-24 rounded-lg border border-primary-light bg-white px-2 py-1.5 text-sm text-ink outline-none focus:border-primary disabled:opacity-40"
-                    />
-                  )}
-                </li>
+                  <span className="text-sm font-semibold text-ink/70">
+                    {isIn && equalTotal > 0 ? fmt(equalPerHead) : '—'}
+                  </span>
+                </label>
               )
             })}
-          </ul>
-          {splitMode === 'custom' && (
-            <p className="mt-2 text-xs text-ink/50">
-              Shares must add up to exactly RM {Number(amount || 0).toFixed(2)}.
+          </div>
+        )}
+
+        {/* Custom mode: assign per-member amounts */}
+        {splitMode === 'custom' && (
+          <div className="space-y-1.5 rounded-2xl border border-primary-light bg-primary-light/10 p-3">
+            {eligible.map((entry) => {
+              const m = memberById(entry.member_id)
+              return (
+                <div
+                  key={entry.member_id}
+                  className="flex items-center gap-2 rounded-xl bg-white px-3 py-2 text-sm"
+                >
+                  <Avatar name={m.display_name} colorIndex={m.display_name.length % 4} />
+                  <span className="min-w-0 flex-1 truncate font-medium text-ink">
+                    {nameOf(m)}
+                  </span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={customAmounts[entry.member_id] ?? ''}
+                    onChange={(e) =>
+                      setCustomAmounts((prev) => ({
+                        ...prev,
+                        [entry.member_id]: e.target.value,
+                      }))
+                    }
+                    aria-label={`Amount for ${nameOf(m)}`}
+                    placeholder="0.00"
+                    className="w-24 rounded-lg border border-primary-light bg-white px-2 py-1.5 text-sm text-ink outline-none focus:border-primary"
+                  />
+                </div>
+              )
+            })}
+            <p className="text-xs text-ink/50">
+              Assign every member an amount — they must add up to the total.
             </p>
-          )}
+          </div>
+        )}
+
+        {/* Items mode: per-member item editors */}
+        {splitMode === 'items' && (
+        <div className="space-y-3">
+          {memberEntries.map((entry) => {
+            const m = memberById(entry.member_id)
+            const memberSum = sumItems(entry.items)
+            const isMe = m.user_id === myUserId
+            return (
+              <div
+                key={entry.member_id}
+                className="rounded-2xl border border-primary-light bg-primary-light/10 p-3"
+              >
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="flex items-center gap-2 text-sm font-semibold text-ink">
+                    <Avatar name={m.display_name} colorIndex={m.display_name.length % 4} />
+                    {nameOf(m)}
+                    {m.role === 'pending' && (
+                      <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[10px] font-semibold text-accent">
+                        Pending
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-sm font-bold text-ink/70">{fmt(memberSum)}</span>
+                </div>
+                {entry.items.length === 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => addItem(entry.member_id)}
+                    className="w-full rounded-xl border border-dashed border-primary-light bg-white px-3 py-2 text-xs font-medium text-ink/50 transition hover:border-primary hover:text-ink"
+                  >
+                    + Add what {isMe ? 'you' : m.display_name} ate
+                  </button>
+                ) : (
+                  <ul className="space-y-1.5">
+                    {entry.items.map((item, idx) => (
+                      <li key={idx} className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={item.name}
+                          aria-label={`Item ${idx + 1} name for ${nameOf(m)}`}
+                          placeholder="Item name"
+                          onChange={(e) => setItem(entry.member_id, idx, { name: e.target.value })}
+                          className={`${inputClass} !w-auto min-w-0 flex-1 !py-1.5 text-xs`}
+                        />
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={item.price}
+                          aria-label={`Item ${idx + 1} price for ${nameOf(m)}`}
+                          placeholder="0.00"
+                          onChange={(e) => setItem(entry.member_id, idx, { price: e.target.value })}
+                          className={`${inputClass} !w-20 shrink-0 !py-1.5 text-xs`}
+                        />
+                        <button
+                          type="button"
+                          aria-label={`Remove item ${idx + 1} for ${nameOf(m)}`}
+                          onClick={() => removeItem(entry.member_id, idx)}
+                          className="shrink-0 rounded-lg p-1 text-ink/40 transition hover:bg-expense/10 hover:text-expense"
+                        >
+                          ×
+                        </button>
+                      </li>
+                    ))}
+                    <li>
+                      <button
+                        type="button"
+                        onClick={() => addItem(entry.member_id)}
+                        className="text-xs font-semibold text-primary hover:underline"
+                      >
+                        + another item
+                      </button>
+                    </li>
+                  </ul>
+                )}
+                <input
+                  type="text"
+                  value={entry.description}
+                  aria-label={`Note for ${nameOf(m)}`}
+                  placeholder="Member's note (optional)"
+                  onChange={(e) => setEntry(entry.member_id, { description: e.target.value })}
+                  className={`${inputClass} mt-2 !py-1.5 text-xs`}
+                />
+              </div>
+            )
+          })}
+        </div>
+        )}
+
+        {/* Total */}
+        <div className="flex items-center justify-between rounded-2xl bg-primary px-4 py-3 text-white">
+          <span className="text-sm font-medium">Total</span>
+          <span className="text-lg font-bold">{fmt(total)}</span>
         </div>
 
         <div className="flex gap-2 pt-1">
           <Button type="button" variant="secondary" className="flex-1" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" className="flex-1" disabled={saving}>
+          <Button type="submit" className="flex-1" disabled={saving || total <= 0}>
             {saving ? 'Adding…' : 'Add Expense'}
           </Button>
         </div>
@@ -369,13 +658,12 @@ function AddExpenseModal({ open, onClose, group, myUserId, onSaved }) {
     </Modal>
   )
 }
-
-/* ---------------- Repayment modal ---------------- */
-
 function RepaymentModal({ open, onClose, group, myUserId, onSaved }) {
   const [fromId, setFromId] = useState('')
   const [toId, setToId] = useState('')
   const [amount, setAmount] = useState('')
+  const [accountId, setAccountId] = useState('')
+  const [myAccounts, setMyAccounts] = useState([])
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const activeMembers = group.members.filter(
@@ -383,6 +671,11 @@ function RepaymentModal({ open, onClose, group, myUserId, onSaved }) {
   )
   const myMember = group.members.find((m) => m.user_id === myUserId)
   const isOwner = group.owner_id === myUserId
+
+  useEffect(() => {
+    if (!open) return
+    getAccounts().then(setMyAccounts).catch(() => setMyAccounts([]))
+  }, [open])
 
   // Owner: declares who paid whom (any direction). Members: declare their
   // own payment — "from" is fixed to themselves.
@@ -414,6 +707,7 @@ function RepaymentModal({ open, onClose, group, myUserId, onSaved }) {
         fromMemberId: fromId,
         toMemberId: toId,
         amount: amountNumber,
+        account_id: accountId || null,
       })
       setFromId('')
       setToId('')
@@ -501,6 +795,28 @@ function RepaymentModal({ open, onClose, group, myUserId, onSaved }) {
             placeholder="0.00"
             className={inputClass}
           />
+        </div>
+        <div>
+          <label htmlFor="rep-account" className="mb-1 block text-sm font-medium text-ink/80">
+            Paid from (your account)
+          </label>
+          <select
+            id="rep-account"
+            value={accountId}
+            onChange={(e) => setAccountId(e.target.value)}
+            className={inputClass}
+          >
+            <option value="">Choose account</option>
+            {myAccounts.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+          </select>
+          <p className="mt-1 text-xs text-ink/50">
+            The repayment is recorded in your personal history as an expense
+            from this account.
+          </p>
         </div>
         <div className="flex gap-2 pt-1">
           <Button type="button" variant="secondary" className="flex-1" onClick={onClose}>
@@ -996,7 +1312,7 @@ export default function GroupDetails() {
                       <div className="flex items-start gap-3">
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-sm font-medium text-ink">
-                            {expense.description}
+                            {expense.title ?? expense.description}
                           </p>
                           <p className="text-xs text-ink/50">
                             {expense.payer?.user_id === myUserId ? 'You' : expense.payer_name} paid ·{' '}
@@ -1016,7 +1332,7 @@ export default function GroupDetails() {
                         {!isClosed && (
                           <button
                             type="button"
-                            aria-label={`Delete expense ${expense.description}`}
+                            aria-label={`Delete expense ${expense.title ?? expense.description}`}
                             onClick={() => setDeleting(expense.id)}
                             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-ink/40 transition hover:bg-expense/10 hover:text-expense"
                           >
@@ -1198,7 +1514,7 @@ export default function GroupDetails() {
         <ConfirmDialog
           open={!!deleting}
           title="Delete this expense?"
-          message={`"${deletingExpense?.description ?? ''}" (${formatCurrency(
+          message={`"${deletingExpense?.title ?? deletingExpense?.description ?? ''}" (${formatCurrency(
             Number(deletingExpense?.amount ?? 0)
           )}) will be removed and everyone's balance in this group will be recalculated. This cannot be undone.`}
           confirmLabel="Delete Expense"

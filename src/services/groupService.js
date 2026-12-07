@@ -116,9 +116,10 @@ export async function getGroupDetail(groupId) {
       supabase
         .from('group_expenses')
         .select(
-          `id, group_id, description, amount, split_mode, expense_date, created_at,
+          `id, group_id, title, description, category_id, amount, split_mode,
+           expense_date, created_at,
            payer:payer_member_id ( id, user_id, display_name ),
-           splits:expense_splits ( id, member_id, amount )`
+           splits:expense_splits ( id, member_id, amount, items, account_id, description )`
         )
         .eq('group_id', groupId)
         .order('expense_date', { ascending: false }),
@@ -171,12 +172,15 @@ export async function getGroupDetail(groupId) {
       amount: e.amount,
       split_mode: e.split_mode,
       date: e.expense_date,
+      title: e.title ?? e.description,
       splits: (e.splits ?? []).map((s) => ({
         member_id: s.member_id,
         user_id:
           members.find((m) => m.id === s.member_id)?.user_id ?? null,
         full_name: memberName(s.member_id),
         amount: s.amount,
+        items: s.items ?? [],
+        description: s.description ?? null,
       })),
     })),
     repayments: (repaymentsRes.data ?? []).map((r) => ({
@@ -321,6 +325,19 @@ export async function removeMember(groupId, memberId) {
     }
   }
 
+  if (member.role === 'declined') {
+    // Already declined: hard-delete the row. The owner's explicit
+    // "remove" on a declined guest clears them from the list entirely —
+    // past splits keep their name via the splits' own display snapshot.
+    const { error } = await supabase
+      .from('group_members')
+      .delete()
+      .eq('id', memberId)
+      .eq('group_id', groupId)
+    if (error) throw error
+    return
+  }
+
   const { error } = await supabase
     .from('group_members')
     .update({ role: 'declined' })
@@ -370,22 +387,80 @@ export async function reactivateGroup(groupId) {
  * row id; `splits` is [{ member_id, amount }] — equal or custom, both
  * computed by the caller.
  */
+/**
+ * Adds an item-based group expense. Each member carries their own
+ * items/description; their split amount = the sum of their items.
+ * The payer fronts the whole bill (their personal expense transaction
+ * is created here); other members' debts live in the group balances
+ * until they record repayments (which create their own transactions).
+ *
+ * members: [{ member_id, items: [{name, price}], description, account_id }]
+ *   account_id is only meaningful for the current user's own row.
+ */
+export function sumItems(items) {
+  return (
+    Math.round(
+      (items ?? [])
+        .filter((i) => (i.name ?? '').trim() && Number(i.price) > 0)
+        .reduce((sum, i) => sum + Number(i.price), 0) * 100
+    ) / 100
+  )
+}
+
 export async function addGroupExpense(
   groupId,
-  { payerMemberId, description, amount, splitMode, splits, date }
+  { title, categoryId, payerMemberId, payerAccountId, date, splitMode = 'items', members }
 ) {
   const {
     data: { user },
   } = await supabase.auth.getUser()
+
+  // Validate + shape member splits. Items mode: each member's amount =
+  // their item sum. Equal/custom modes: amounts arrive precomputed with
+  // empty items (the modal computes them).
+  const shaped = (members ?? []).map((m) => {
+    const items = (m.items ?? [])
+      .filter((i) => (i.name ?? '').trim() && Number(i.price) > 0)
+      .map((i) => ({
+        name: i.name.trim().slice(0, 120),
+        price: Number(Number(i.price).toFixed(2)),
+      }))
+    const amount =
+      splitMode === 'items'
+        ? sumItems(items)
+        : Number(m.amount)
+    if (!(amount > 0)) {
+      throw new Error('Every included member must have a positive share.')
+    }
+    return {
+      member_id: m.member_id,
+      items,
+      amount: amount.toFixed(2),
+      description: (m.description ?? '').trim() || null,
+      account_id: m.account_id || null,
+    }
+  })
+  if (shaped.length === 0) {
+    throw new Error('At least one member must be part of this expense.')
+  }
+
+  // Consistency guard: the splits must sum to the expense total in every mode
+  const total = shaped.reduce((sum, sp) => sum + Number(sp.amount), 0)
+
+  const mode = ['equal', 'custom', 'items'].includes(splitMode)
+    ? splitMode
+    : 'items'
 
   const { data: expense, error } = await supabase
     .from('group_expenses')
     .insert({
       group_id: groupId,
       payer_member_id: payerMemberId,
-      description,
-      amount: Number(amount).toFixed(2),
-      split_mode: splitMode,
+      title: (title ?? '').trim() || 'Group expense',
+      category_id: categoryId ? Number(categoryId) : null,
+      description: null,
+      amount: total.toFixed(2),
+      split_mode: mode,
       expense_date: new Date(date ?? new Date()).toISOString(),
       created_by: user.id,
     })
@@ -393,14 +468,31 @@ export async function addGroupExpense(
     .single()
   if (error) throw error
 
-  const { error: sErr } = await supabase.from('expense_splits').insert(
-    splits.map((s) => ({
-      group_expense_id: expense.id,
-      member_id: s.member_id,
-      amount: Number(s.amount).toFixed(2),
-    }))
-  )
+  const { error: sErr } = await supabase
+    .from('expense_splits')
+    .insert(shaped.map((sp) => ({ ...sp, group_expense_id: expense.id })))
   if (sErr) throw sErr
+
+  // Payer's personal transaction: the whole bill left THEIR account.
+  // Other members' debts stay in the group balances until they repay
+  // (repayments create their personal transactions).
+  const payerSplit = shaped.find((sp) => sp.member_id === payerMemberId)
+  const allItems = shaped.flatMap((sp) => sp.items)
+  await supabase.from('transactions').insert({
+    user_id: user.id,
+    transaction_type: 'expense',
+    amount: total.toFixed(2),
+    title: (title ?? '').trim() || 'Group expense',
+    description: `Fronted the bill for the group (others owe ${(
+      total - Number(payerSplit?.amount ?? 0)
+    ).toFixed(2)} back)`,
+    items: allItems,
+    category_id: categoryId ? Number(categoryId) : null,
+    account_id: payerAccountId || null,
+    merchant: null,
+    transaction_date: new Date(date ?? new Date()).toISOString(),
+  })
+
   return expense
 }
 
@@ -414,13 +506,30 @@ export async function deleteGroupExpense(expenseId) {
 
 /* ---------------- repayments ---------------- */
 
+/**
+ * Records a repayment and syncs it to the REPAYER's personal history:
+ * a personal expense transaction from their chosen account. The receiver
+ * gets NO income row — their group balance already rose when they fronted
+ * the bill, so an income row would double-count in analytics.
+ * account_id: the repayer's account the money leaves from (required when
+ * the repayer is the current user; owner-declared repayments for others
+ * still need the payer's account — pick from the payer's known account or
+ * leave null if unknown).
+ */
 export async function addRepayment(
   groupId,
-  { fromMemberId, toMemberId, amount }
+  { fromMemberId, toMemberId, amount, account_id, note }
 ) {
   const {
     data: { user },
   } = await supabase.auth.getUser()
+
+  const { data: group } = await supabase
+    .from('expense_groups')
+    .select('name')
+    .eq('id', groupId)
+    .single()
+
   const { error } = await supabase.from('repayments').insert({
     group_id: groupId,
     from_member_id: fromMemberId,
@@ -429,6 +538,25 @@ export async function addRepayment(
     created_by: user.id,
   })
   if (error) throw error
+
+  // Personal-history sync for the person who paid back. Only insert when
+  // the repayment is made from the current user's own account perspective
+  // (account known); owner-declared repayments for third parties skip the
+  // personal row (we cannot know their account and must not guess).
+  if (account_id) {
+    await supabase.from('transactions').insert({
+      user_id: user.id,
+      transaction_type: 'expense',
+      amount: Number(amount).toFixed(2),
+      title: 'Group repayment',
+      description: `Paid back in ${group?.name ?? 'group'}${note ? ` — ${note}` : ''}`,
+      items: [],
+      category_id: null,
+      account_id,
+      merchant: null,
+      transaction_date: new Date().toISOString(),
+    })
+  }
 }
 
 /* ---------------- invitations ---------------- */

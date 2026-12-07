@@ -202,6 +202,36 @@ when something "renders nothing".
 
 ---
 
+## Fix 008 — 2026-12-06: could not remove declined members
+
+**Symptom:** owner's × on a declined member did nothing (row stayed).
+
+**Causes (two layers):** (1) removeMember only demoted rows to
+'declined' — a declined row hit the demote branch with no visible
+change; (2) the 004 DELETE policy only permitted role = 'member', so
+even a hard delete was RLS-denied.
+
+**Fix:** migration 016 widens the owner delete policy to
+member/pending/declined; removeMember now hard-deletes declined rows on
+the owner's explicit request (past splits keep their display snapshot in
+expense_splits, which are unaffected by member-row deletion).
+
+---
+
+## Fix 009 — 2026-12-06: group_expenses.description NOT NULL blocked writes
+
+**Symptom:** `null value in column "description" ... violates not-null
+constraint` when adding a group expense after the title migration.
+
+**Cause:** 005 made description NOT NULL; migration 017 introduced a
+proper `title` column and the service stopped generating filler text
+("Split between N members") for description — sending NULL.
+
+**Fix:** migration 018 drops the NOT NULL on description (title is the
+required label now).
+
+---
+
 ## Standing rule for the team
 
 Any future schema change (new table, column, policy) is **never** done as

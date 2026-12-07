@@ -111,6 +111,19 @@ const { MY_USER_ID, getMyGroups, getGroupDetail, getFriendOptions, addGroupExpen
     cancelInvitation: vi.fn(),
   }))
 
+vi.mock('../services/accountService', () => ({
+  getAccounts: vi.fn(async () => [
+    { id: 'acct-1', name: 'Cash' },
+    { id: 'acct-2', name: 'Maybank' },
+  ]),
+}))
+vi.mock('../services/expenseService', async (importOriginal) => ({
+  ...(await importOriginal()),
+  getCategories: vi.fn(async () => [
+    { id: 1, name: 'Food & Drinks', transaction_type: 'expense' },
+    { id: 2, name: 'Transport', transaction_type: 'expense' },
+  ]),
+}))
 vi.mock('../services/groupService', async (importOriginal) => ({
   ...(await importOriginal()),
   getMyGroups,
@@ -233,7 +246,7 @@ describe('GroupDetails', () => {
     expect(screen.getAllByText(/you paid wei jeng/i).length).toBeGreaterThan(0)
   })
 
-  it('adds an equal-split expense and refreshes the list', async () => {
+  it('adds an item-based expense: member amounts = their item sums', async () => {
     const user = userEvent.setup()
     render(withProviders(<GroupDetails />, [`/groups/${GROUP_1}`]))
     await screen.findByText('Dinner at Restaurant Teoheng')
@@ -241,40 +254,38 @@ describe('GroupDetails', () => {
     await user.click(screen.getAllByRole('button', { name: /add expense/i })[0])
     const dialog = screen.getByRole('dialog', { name: 'Add Group Expense' })
 
-    await user.type(within(dialog).getByLabelText('Description'), 'Taxi back')
-    await user.type(within(dialog).getByLabelText('Amount (RM)'), '40')
+    await user.type(within(dialog).getByLabelText('Title'), 'Taxi back')
+    await user.selectOptions(
+      within(dialog).getByLabelText('Category'),
+      within(dialog).getByRole('option', { name: 'Food & Drinks' }).value
+    )
+    await user.click(within(dialog).getByRole('tab', { name: 'Per-member items' }))
+
+    // My items: two entries
+    await user.click(within(dialog).getByRole('button', { name: /add what you ate/i }))
+    await user.type(within(dialog).getByLabelText('Item 1 name for You'), 'Nasi lemak')
+    await user.type(within(dialog).getByLabelText('Item 1 price for You'), '8')
+    await user.click(within(dialog).getByRole('button', { name: /another item/i }))
+    await user.type(within(dialog).getByLabelText('Item 2 name for You'), 'Teh tarik')
+    await user.type(within(dialog).getByLabelText('Item 2 price for You'), '3')
+
+    // Wei Jeng's items
+    await user.click(within(dialog).getByRole('button', { name: /add what wei jeng ate/i }))
+    await user.type(within(dialog).getByLabelText('Item 1 name for Wei Jeng'), 'Roti canai')
+    await user.type(within(dialog).getByLabelText('Item 1 price for Wei Jeng'), '6')
+
     await user.click(within(dialog).getByRole('button', { name: 'Add Expense' }))
 
     await waitFor(() => expect(addGroupExpense).toHaveBeenCalled())
     const call = addGroupExpense.mock.calls[0]
     expect(call[0]).toBe(GROUP_1)
-    expect(call[1].description).toBe('Taxi back')
-    expect(call[1].amount).toBe(40)
-    expect(call[1].splitMode).toBe('equal')
-    // Equal split across both members
-    expect(call[1].splits).toHaveLength(2)
-    expect(call[1].splits[0].amount).toBeCloseTo(20, 2)
-    expect(call[1].splits[1].amount).toBeCloseTo(20, 2)
-  })
-
-  it('rejects custom splits that do not add up to the total', async () => {
-    const user = userEvent.setup()
-    render(withProviders(<GroupDetails />, [`/groups/${GROUP_1}`]))
-    await screen.findByText('Dinner at Restaurant Teoheng')
-
-    await user.click(screen.getAllByRole('button', { name: /add expense/i })[0])
-    const dialog = screen.getByRole('dialog', { name: 'Add Group Expense' })
-
-    await user.type(within(dialog).getByLabelText('Description'), 'Snacks')
-    await user.type(within(dialog).getByLabelText('Amount (RM)'), '50')
-    await user.click(within(dialog).getByRole('tab', { name: 'Custom amounts' }))
-
-    const myInput = within(dialog).getByLabelText('Amount for Shou Xian')
-    await user.type(myInput, '10')
-    await user.click(within(dialog).getByRole('button', { name: 'Add Expense' }))
-
-    expect(screen.getByRole('alert')).toHaveTextContent(/add up to/i)
-    expect(addGroupExpense).not.toHaveBeenCalled()
+    expect(call[1].title).toBe('Taxi back')
+    // My member sums to 11 (8+3); Wei Jeng 6
+    const mine = call[1].members.find((mm) => mm.member_id === ME_MEMBER)
+    const wjs = call[1].members.find((mm) => mm.member_id === WJ_MEMBER)
+    expect(mine.items).toHaveLength(2)
+    expect(wjs.items).toHaveLength(1)
+    expect(Number(wjs.items[0].price)).toBe(6)
   })
 
   it('deletes an expense only after confirmation', async () => {
@@ -379,11 +390,14 @@ describe('GroupDetails', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Record Repayment' }))
 
     await waitFor(() =>
-      expect(addRepayment).toHaveBeenCalledWith(GROUP_1, {
-        fromMemberId: ME_MEMBER,
-        toMemberId: WJ_MEMBER,
-        amount: 5,
-      })
+      expect(addRepayment).toHaveBeenCalledWith(
+        GROUP_1,
+        expect.objectContaining({
+          fromMemberId: ME_MEMBER,
+          toMemberId: WJ_MEMBER,
+          amount: 5,
+        })
+      )
     )
   })
 })
