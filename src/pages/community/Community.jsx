@@ -4,7 +4,7 @@
  * (Step 5). Likes/comments stay local until Steps 6/7.
  */
 import { useEffect, useRef, useState } from 'react'
-import { Camera, Check, Heart, ImagePlus, Loader2, Lock, MessageCircle, Search, Send, Share2, X } from 'lucide-react'
+import { Camera, Check, Heart, ImagePlus, Loader2, Lock, MapPin, MessageCircle, Search, Send, X } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
 import Modal from '../../components/common/Modal'
 import ConfirmDialog from '../../components/common/ConfirmDialog'
@@ -25,6 +25,7 @@ import {
   getPostComments,
   addPostComment,
 } from '../../services/socialService'
+import { copyTransactionPhotosToPost } from '../../services/transactionPhotoService'
 import { mockProfile } from '../../data/mock'
 import { formatCurrency } from '../../utils/formatCurrency'
 
@@ -46,30 +47,230 @@ function timeAgo(iso) {
 /** Displays a post's photo with a graceful fallback if the browser can't
     decode it (e.g. HEIC on desktop Chrome). */
 function PostImage({ post, className = 'mt-3 max-h-96 w-full rounded-xl object-cover' }) {
-  const [failed, setFailed] = useState(false)
+  const [failedIds, setFailedIds] = useState(() => new Set())
+  // null = lightbox closed; number = index of the open photo
+  const [lightboxIndex, setLightboxIndex] = useState(null)
+  // The gallery = all post_photos rows; image_url remains as a fallback
+  // for posts created before the gallery existed.
+  const galleryPaths = (post.photos ?? []).map((p) => p.storage_path ?? p)
+  const paths = galleryPaths.length > 0 ? galleryPaths : post.image_url ? [post.image_url] : []
 
-  if (!post.image_url) return null
+  if (paths.length === 0) return null
+
+  return (
+    <div
+      className={paths.length > 1 ? 'mt-3 grid grid-cols-2 gap-2' : className}
+      aria-label={`Photos attached by ${post.author_name}`}
+    >
+      {paths.map((pathOrUrl, i) => (
+        <PostGalleryImage
+          key={pathOrUrl}
+          pathOrUrl={pathOrUrl}
+          index={i}
+          total={paths.length}
+          authorName={post.author_name}
+          failedIds={failedIds}
+          onFail={(key) =>
+            setFailedIds((prev) => new Set(prev).add(key))
+          }
+          onOpen={() => setLightboxIndex(i)}
+          className={paths.length === 1 ? className : undefined}
+        />
+      ))}
+      {lightboxIndex !== null && (
+        <PhotoLightbox
+          paths={paths.filter((p) => !failedIds.has(p))}
+          startIndex={Math.min(lightboxIndex, paths.length - 1)}
+          authorName={post.author_name}
+          onClose={() => setLightboxIndex(null)}
+        />
+      )}
+    </div>
+  )
+}
+
+/** Full-screen swipeable lightbox. Arrow buttons / arrow keys navigate;
+    click backdrop or press Escape to close. */
+function PhotoLightbox({ paths, startIndex, authorName, onClose }) {
+  const [index, setIndex] = useState(startIndex)
+  const [url, setUrl] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [failed, setFailed] = useState(false)
+  const path = paths[index]
+  const isPath = path?.startsWith('post-images/')
+
+  // Resolve the signed URL whenever the current photo changes
+  useEffect(() => {
+    if (!path) return
+    setLoading(true)
+    setFailed(false)
+    if (!isPath) {
+      setUrl(path)
+      setLoading(false)
+      return
+    }
+    let cancelled = false
+    import('../../services/socialService').then(({ getPostPhotoUrl }) =>
+      getPostPhotoUrl(path)
+    ).then((signed) => {
+      if (cancelled) return
+      if (signed) setUrl(signed)
+      else setFailed(true)
+      setLoading(false)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [path, isPath])
+
+  function prev() {
+    setIndex((i) => (i > 0 ? i - 1 : paths.length - 1))
+  }
+  function next() {
+    setIndex((i) => (i < paths.length - 1 ? i + 1 : 0))
+  }
+
+  useEffect(() => {
+    function onKey(e) {
+      if (e.key === 'Escape') onClose?.()
+      if (e.key === 'ArrowLeft' && paths.length > 1) prev()
+      if (e.key === 'ArrowRight' && paths.length > 1) next()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paths.length, onClose])
+
+  return (
+    <div
+      role="dialog"
+      aria-label={`Photo ${index + 1} of ${paths.length} attached by ${authorName}`}
+      onClick={onClose}
+      className="fixed inset-0 z-[60] flex flex-col items-center justify-center bg-ink/90 p-3 backdrop-blur-sm"
+    >
+      {/* Close button */}
+      <button
+        type="button"
+        aria-label="Close photo view"
+        onClick={onClose}
+        className="absolute right-4 top-4 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/30"
+      >
+        <X size={20} />
+      </button>
+
+      {/* Counter */}
+      <p className="absolute left-4 top-4 text-sm font-medium text-white/80">
+        {index + 1} / {paths.length}
+      </p>
+
+      {/* Image area */}
+      <div
+        className="flex min-h-[70vh] w-full items-center justify-center"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {loading ? (
+          <div className="h-64 w-96 animate-pulse rounded-2xl bg-white/10" />
+        ) : failed ? (
+          <p className="text-sm text-white/70">Photo unavailable.</p>
+        ) : (
+          <img
+            src={url}
+            alt={`Photo ${index + 1} attached by ${authorName}`}
+            className="max-h-[88vh] max-w-full rounded-xl object-contain shadow-[0_24px_64px_rgba(0,0,0,0.5)]"
+          />
+        )}
+      </div>
+
+      {/* Prev / Next controls — only with multiple photos */}
+      {paths.length > 1 && (
+        <>
+          <button
+            type="button"
+            aria-label="Previous photo"
+            onClick={(e) => {
+              e.stopPropagation()
+              prev()
+            }}
+            className="absolute left-4 flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/30"
+          >
+            ‹
+          </button>
+          <button
+            type="button"
+            aria-label="Next photo"
+            onClick={(e) => {
+              e.stopPropagation()
+              next()
+            }}
+            className="absolute right-4 flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/30"
+          >
+            ›
+          </button>
+        </>
+      )}
+    </div>
+  )
+}
+
+/** One image in a post gallery: accepts a post-images storage path
+    (renders a signed URL) or a plain public URL. Clicking opens the
+    lightbox at its position. */
+function PostGalleryImage({ pathOrUrl, index, total, authorName, failedIds, onFail, onOpen, className }) {
+  const isPath = pathOrUrl.startsWith('post-images/')
+  const [signedUrl, setSignedUrl] = useState(null)
+  const failed = failedIds.has(pathOrUrl)
+  const label = `Photo ${index + 1} of ${total} attached by ${authorName}`
+
+  useEffect(() => {
+    if (!isPath || signedUrl) return
+    let cancelled = false
+    import('../../services/socialService').then(({ getPostPhotoUrl }) =>
+      getPostPhotoUrl(pathOrUrl)
+    ).then((url) => {
+      if (!cancelled && url) setSignedUrl(url)
+      else if (!cancelled) onFail(pathOrUrl)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [isPath, pathOrUrl, signedUrl, onFail])
 
   if (failed) {
     return (
       <div
         role="img"
-        aria-label={`Photo attached by ${post.author_name} (preview unavailable)`}
-        className={`${className} flex items-center justify-center rounded-xl bg-primary-light/25 py-6 text-xs text-ink/50`}
+        aria-label={`Photo attached by ${authorName} (preview unavailable)`}
+        className={`flex items-center justify-center rounded-xl bg-primary-light/25 py-6 text-xs text-ink/50 ${
+          className ?? 'h-40 w-full object-cover'
+        }`}
       >
-        Photo attached — preview unavailable in this browser
+        Photo attached — preview unavailable
       </div>
     )
   }
 
+  const src = isPath ? signedUrl : pathOrUrl
+  if (!src) {
+    return (
+      <div className="h-40 w-full animate-pulse rounded-xl bg-primary-light/30" />
+    )
+  }
+
   return (
-    <img
-      src={post.image_url}
-      alt={`Photo attached by ${post.author_name}`}
-      loading="lazy"
-      onError={() => setFailed(true)}
-      className={className}
-    />
+    <button
+      type="button"
+      onClick={() => onOpen?.()}
+      aria-label={`View photo full size: ${label}`}
+      className="block overflow-hidden rounded-xl transition hover:opacity-90"
+    >
+      <img
+        src={src}
+        alt={`Photo attached by ${authorName}`}
+        loading="lazy"
+        onError={() => onFail(pathOrUrl)}
+        className={className ?? 'h-40 w-full rounded-xl object-cover'}
+      />
+    </button>
   )
 }
 
@@ -413,17 +614,36 @@ function PostCard({ post, currentUserId, onCommentAdded, onPhotoChanged }) {
           fallback if the browser can't decode it (HEIC on desktop). */}
       <PostImage post={post} />
 
-      {/* Attached transaction amount, unless the author chose to hide it */}
-      {post.transaction_id && !post.hide_amount && (
-        <p className="mt-2 text-xs font-medium text-ink/60">
-          Spent <span className="font-bold text-expense">{formatCurrency(Number(post.amount))}</span>
-        </p>
-      )}
-      {post.hide_amount && (
-        <p className="mt-2 flex items-center gap-1 text-xs text-ink/50">
-          <Lock size={12} />
-          Shared this transaction privately
-        </p>
+      {/* Attached transaction: embedded summary card. The amount is shown
+          only when the author didn't hide it; hidden posts keep the card
+          layout but swap the amount for a lock pill. */}
+      {post.transaction_id && (
+        <div className="mt-3 rounded-2xl border border-primary-light/60 bg-primary-light/15 px-4 py-3">
+          <div className="flex items-start justify-between gap-3">
+            <span className="text-xs font-medium text-ink/55">
+              {post.transaction_category || 'Expense'}
+            </span>
+            {post.hide_amount ? (
+              <span className="flex shrink-0 items-center gap-1 rounded-full bg-ink/5 px-2 py-0.5 text-[11px] font-medium text-ink/50">
+                <Lock size={12} />
+                Hidden
+              </span>
+            ) : (
+              <span className="shrink-0 text-base font-bold text-ink">
+                {post.amount != null && formatCurrency(Number(post.amount))}
+              </span>
+            )}
+          </div>
+          <p className="mt-1 text-sm font-semibold text-ink">
+            {post.transaction_title || 'Shared transaction'}
+          </p>
+          {post.transaction_merchant && (
+            <p className="mt-1.5 flex items-center gap-1 text-xs text-ink/55">
+              <MapPin size={12} className="shrink-0" />
+              {post.transaction_merchant}
+            </p>
+          )}
+        </div>
       )}
 
       <div className="mt-4 flex items-center gap-1 border-t border-primary-light/50 pt-3">
@@ -459,9 +679,6 @@ function PostCard({ post, currentUserId, onCommentAdded, onPhotoChanged }) {
           <MessageCircle size={16} />
           {commentCount}
         </button>
-        <span className="ml-auto flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm text-ink/40">
-          <Share2 size={16} />
-        </span>
       </div>
 
       {showComments && (
@@ -572,6 +789,10 @@ function NewPostModal({
   // Photo attachment: the File object plus a preview object-URL. The URL
   // is revoked on removal/unmount so the browser can free the memory.
   const [photo, setPhoto] = useState(null)
+  // Photos from the attached transaction: URLs fetched when a transaction
+  // is picked; the user chooses whether to include them in the post.
+  const [txPhotos, setTxPhotos] = useState([])
+  const [includeTxPhotos, setIncludeTxPhotos] = useState(true)
   const [photoError, setPhotoError] = useState(null)
   const [photoPreview, setPhotoPreview] = useState(null)
   const galleryInputRef = useRef(null)
@@ -616,7 +837,10 @@ function NewPostModal({
   const attachOptions = txQuery.trim()
     ? MY_EXPENSES.filter(
         (t) =>
-          t.description.toLowerCase().includes(txQuery.trim().toLowerCase()) ||
+          (t.title ?? t.description ?? '')
+            .toLowerCase()
+            .includes(txQuery.trim().toLowerCase()) ||
+          (t.description ?? '').toLowerCase().includes(txQuery.trim().toLowerCase()) ||
           t.category_name.toLowerCase().includes(txQuery.trim().toLowerCase()) ||
           t.account_name.toLowerCase().includes(txQuery.trim().toLowerCase())
       )
@@ -626,6 +850,34 @@ function NewPostModal({
   // during editing so it never silently disappears from the list.
   const attachedInitial = MY_EXPENSES.find((t) => t.id === initial?.transaction_id)
   const attached = MY_EXPENSES.find((t) => t.id === attachedId)
+
+  // When a transaction gets attached, load its photos so the user can
+  // choose to publish them with the post
+  useEffect(() => {
+    if (!attached) {
+      setTxPhotos([])
+      return
+    }
+    let cancelled = false
+    import('../../services/transactionPhotoService').then(({ getTransactionPhotos }) =>
+      getTransactionPhotos(attached.id)
+    ).then((rows) => {
+      if (cancelled) return
+      // Resolve signed URLs for the preview thumbnails
+      Promise.all(
+        rows.map((r) =>
+          import('../../services/transactionPhotoService').then(({ getTransactionPhotoUrl }) =>
+            getTransactionPhotoUrl(r.storage_path).then((url) => ({ id: r.id, url }))
+          )
+        )
+      ).then((resolved) => {
+        if (!cancelled) setTxPhotos(resolved.filter((r) => r.url))
+      })
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [attached?.id])
 
   async function submit(e) {
     e.preventDefault()
@@ -638,6 +890,17 @@ function NewPostModal({
       transactionId: attached?.id ?? null,
       hideAmount: !!attached && hideAmount,
       photo: photo ?? null,
+      includeTxPhotos: !!attached && includeTxPhotos,
+      // Snapshot of the attached transaction's display fields (migration
+      // 026) so friends can see them without touching private tables
+      snapshot: attached
+        ? {
+            title: attached.title ?? attached.description ?? null,
+            category: attached.category_name ?? null,
+            merchant: attached.merchant ?? null,
+            amount: attached.amount ?? null,
+          }
+        : null,
     })
   }
 
@@ -842,12 +1105,15 @@ function NewPostModal({
                       }`}
                     >
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate font-medium">{t.description}</span>
+                        <span className="block truncate font-medium">
+                          {t.title ?? t.description ?? 'Expense'}
+                        </span>
                         <span
                           className={`block truncate text-xs ${
                             selected ? 'text-white/70' : 'text-ink/50'
                           }`}
                         >
+                          {t.description ? `${t.description} · ` : ''}
                           {t.category_name} · {t.account_name}
                         </span>
                       </span>
@@ -885,6 +1151,34 @@ function NewPostModal({
               className="h-4 w-4 accent-primary"
             />
             Hide the amount from friends
+          </label>
+        )}
+
+        {attached && txPhotos.length > 0 && (
+          <label className="flex items-center gap-2 rounded-xl bg-primary-light/20 px-3 py-2 text-sm text-ink/80">
+            <input
+              type="checkbox"
+              checked={includeTxPhotos}
+              onChange={(e) => setIncludeTxPhotos(e.target.checked)}
+              className="h-4 w-4 accent-primary"
+            />
+            <span className="min-w-0 flex-1">
+              Include the transaction&apos;s photos
+              <span className="block text-xs text-ink/50">
+                {txPhotos.length} photo{txPhotos.length === 1 ? '' : 's'} attached to this transaction
+              </span>
+            </span>
+            {/* Thumbnails preview */}
+            <span className="flex shrink-0 gap-1">
+              {txPhotos.slice(0, 3).map((p) => (
+                <img
+                  key={p.id}
+                  src={p.url}
+                  alt="Transaction photo"
+                  className="h-10 w-10 rounded-lg border border-primary-light object-cover"
+                />
+              ))}
+            </span>
           </label>
         )}
 
@@ -987,11 +1281,31 @@ export default function Community() {
       uploadedPath = data.path
     }
 
+    // Include the attached transaction's photos (copied into post-images
+    // so friends can view them — expense-photos files are private)
+    let txPhotoUrls = []
+    if (draft.includeTxPhotos && draft.transactionId) {
+      try {
+        txPhotoUrls = await copyTransactionPhotosToPost(draft.transactionId, user.id)
+      } catch {
+        /* non-fatal: post publishes without the transaction photos */
+      }
+    }
+
+    // Photo split: a directly uploaded photo is the primary (imageUrl);
+    // ALL transaction photos go into photoPaths for the gallery. If no
+    // direct photo, the first copied URL serves as primary and the rest
+    // as extras — no duplicates.
+    const primaryUrl = imageUrl ?? txPhotoUrls[0] ?? null
+    const extraUrls =
+      imageUrl != null ? txPhotoUrls : txPhotoUrls.slice(1)
     const { error } = await createPost(user.id, {
       content: draft.content,
       transactionId: draft.transactionId,
       hideAmount: draft.hideAmount,
-      imageUrl,
+      imageUrl: primaryUrl,
+      photoPaths: extraUrls,
+      snapshot: draft.snapshot,
     })
     if (error) {
       if (uploadedPath) await deletePostImage(uploadedPath) // no orphans

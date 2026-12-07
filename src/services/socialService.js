@@ -356,29 +356,7 @@ export async function getFeedPosts(userId) {
   )
   if (likeErr) return { data: null, error: likeErr }
 
-  const data = rows.map((r) => {
-    const profile = byId.get(r.author_id)
-    const tx = Array.isArray(r.transaction) ? r.transaction[0] : r.transaction
-    // Privacy: never include the amount on the display object when the
-    // author hid it — regardless of what the join returned.
-    const showAmount = !r.hide_amount && tx?.amount != null
-    return {
-      id: r.id,
-      author_id: r.author_id,
-      author_name: profile?.full_name ?? 'Duit Mana? user',
-      avatar_url: profile?.avatar_url ?? null,
-      content: r.content,
-      transaction_id: r.transaction_id,
-      image_url: r.image_url ?? null,
-      hide_amount: r.hide_amount,
-      amount: showAmount ? tx.amount : null,
-      transaction_date: showAmount ? tx.transaction_date : null,
-      like_count: r.like_count,
-      liked: likedIds.has(r.id),
-      comment_count: r.comment_count,
-      created_at: r.created_at,
-    }
-  })
+  const data = rows.map((r) => toDisplayPost(r, byId, likedIds))
 
   return { data, error: null }
 }
@@ -500,7 +478,7 @@ export async function getRecentTransactionsForPost(userId) {
   const { data: rows, error } = await supabase
     .from('transactions')
     .select(
-      `id, title, description, amount, transaction_date,
+      `id, title, description, merchant, amount, transaction_date,
        category:categories ( name ),
        account:accounts!transactions_account_id_fkey ( name )`
     )
@@ -516,6 +494,7 @@ export async function getRecentTransactionsForPost(userId) {
     amount: r.amount,
     // Migration 009: title is the required label; description is optional
     title: r.title ?? r.description ?? 'Expense',
+    merchant: r.merchant ?? null,
     transaction_date: r.transaction_date,
     category_name: r.category?.name ?? 'Uncategorised',
     account_name: r.account?.name ?? '—',
@@ -527,10 +506,12 @@ export async function getRecentTransactionsForPost(userId) {
     shape used by the feed and Profile. Privacy: never include the amount
     when `hide_amount` is true, even for the author's own posts.
     `likedIds` (optional Set) marks posts the current user already liked. */
-function toDisplayPost(r, byId, likedIds = null) {
+function toDisplayPost(r, byId, likedIds = null, ownTx = null) {
   const profile = byId.get(r.author_id)
-  const tx = Array.isArray(r.transaction) ? r.transaction[0] : r.transaction
-  const showAmount = !r.hide_amount && tx?.amount != null
+  // Snapshot columns (written by the author on create/edit) let friends
+  // see the shared transaction's metadata without any access to the
+  // author's private transactions table.
+  const showAmount = !r.hide_amount && ownTx?.amount != null
   return {
     id: r.id,
     author_id: r.author_id,
@@ -539,9 +520,15 @@ function toDisplayPost(r, byId, likedIds = null) {
     content: r.content,
     transaction_id: r.transaction_id,
     image_url: r.image_url ?? null,
+    photos: (r.photos ?? []).map((ph) => ph.storage_path ?? ph),
     hide_amount: r.hide_amount,
-    amount: showAmount ? tx.amount : null,
-    transaction_date: showAmount ? tx.transaction_date : null,
+    transaction_title: r.transaction_title ?? ownTx?.title ?? null,
+    transaction_category: r.transaction_category ?? null,
+    transaction_merchant: r.transaction_merchant ?? null,
+    amount: !r.hide_amount
+      ? (r.transaction_amount ?? ownTx?.amount ?? null)
+      : null,
+    transaction_date: showAmount ? ownTx?.transaction_date ?? null : null,
     like_count: r.like_count,
     liked: likedIds ? likedIds.has(r.id) : false,
     comment_count: r.comment_count,
@@ -568,7 +555,8 @@ async function getLikedPostIds(userId, postIds) {
 /** Shared select for feed/own-post queries (joined tx via `!left`). */
 const POST_SELECT = `id, author_id, content, transaction_id, hide_amount, like_count,
   comment_count, created_at, image_url,
-  transaction:transactions!left ( amount, description, transaction_date )`
+  transaction_title, transaction_category, transaction_merchant, transaction_amount,
+  photos:post_photos ( id, storage_path )`
 
 /**
  * Fetch ONLY the user's own posts (Profile "My Posts"). Author RLS
@@ -607,7 +595,14 @@ export async function getUserPosts(userId) {
  */
 export async function createPost(
   userId,
-  { content, transactionId = null, hideAmount = false, imageUrl = null }
+  {
+    content,
+    transactionId = null,
+    hideAmount = false,
+    imageUrl = null,
+    photoPaths = [],
+    snapshot = null,
+  }
 ) {
   const { data, error } = await supabase
     .from('posts')
@@ -617,14 +612,47 @@ export async function createPost(
       transaction_id: transactionId,
       hide_amount: hideAmount,
       image_url: imageUrl,
+      transaction_title: snapshot?.title ?? null,
+      transaction_category: snapshot?.category ?? null,
+      transaction_merchant: snapshot?.merchant ?? null,
+      transaction_amount: snapshot?.amount ?? null,
     })
     .select(POST_SELECT)
     .single()
 
   if (error) return { data: null, error }
+
+  // Persist the gallery rows (paths inside post-images). The primary
+  // image (imageUrl) is included as the first row so the feed shows ALL
+  // photos, not just the extras.
+  const galleryPaths = [
+    ...new Set(
+      [
+        ...(imageUrl ? [imageToPath(imageUrl)] : []),
+        ...photoPaths.map((p) => imageToPath(p)),
+      ]
+    ),
+  ]
+  if (galleryPaths.length > 0) {
+    const { error: pErr } = await supabase.from('post_photos').insert(
+      galleryPaths.map((path) => ({
+        post_id: data.id,
+        user_id: userId,
+        storage_path: path,
+      }))
+    )
+    if (pErr) return { data: null, error: pErr }
+  }
+
   const { data: byId, error: profileErr } = await getProfilesByIds([userId])
   if (profileErr) return { data: null, error: profileErr }
   return { data: toDisplayPost(data, byId), error: null }
+}
+
+/** Derives a storage path from a post-images public URL. */
+function imageToPath(url) {
+  const idx = url.indexOf('/post-images/')
+  return idx >= 0 ? 'post-images/' + url.slice(idx + '/post-images/'.length) : url
 }
 
 /**
@@ -698,7 +726,7 @@ export async function deletePostImage(path) {
 export async function updatePost(
   postId,
   userId,
-  { content, transactionId, hideAmount, imageUrl }
+  { content, transactionId, hideAmount, imageUrl, snapshot = undefined }
 ) {
   const patch = {
     content,
@@ -706,6 +734,12 @@ export async function updatePost(
     hide_amount: hideAmount,
   }
   if (imageUrl !== undefined) patch.image_url = imageUrl
+  if (snapshot !== undefined) {
+    patch.transaction_title = snapshot?.title ?? null
+    patch.transaction_category = snapshot?.category ?? null
+    patch.transaction_merchant = snapshot?.merchant ?? null
+    patch.transaction_amount = snapshot?.amount ?? null
+  }
 
   const { data, error } = await supabase
     .from('posts')
@@ -751,4 +785,17 @@ export async function deletePost(postId, userId) {
     return { data: null, error: { message: 'Post not found or you are not its author.' } }
   }
   return { data: data[0], error: null }
+}
+
+/** Signed URL for one post photo path (post-images bucket). */
+export async function getPostPhotoUrl(path) {
+  if (!path) return null
+  // Some stored paths include a leading 'post-images/' — strip it so the
+  // lookup doesn't double the prefix and fail.
+  const clean = path.replace(/^post-images\//, '')
+  const { data, error } = await supabase.storage
+    .from('post-images')
+    .createSignedUrl(clean, 60 * 60)
+  if (error) return null
+  return data?.signedUrl ?? null
 }

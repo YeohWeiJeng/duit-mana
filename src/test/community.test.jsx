@@ -85,12 +85,18 @@ async function renderFeedAsUser() {
       id: 'p-2', author_id: 'u-jason-tan', author_name: 'Jason Tan', avatar_url: null,
       content: 'Dinner at Teoheng with the group. Simple but nice.',
       transaction_id: 't-1', hide_amount: false, amount: '28.00',
+      transaction_title: 'Dinner at Teoheng',
+      transaction_category: 'Food & Drinks',
+      transaction_merchant: 'Restaurant Teoheng',
       like_count: 8, liked: true, comment_count: 2, created_at: new Date().toISOString(),
     },
     {
       id: 'p-3', author_id: 'u-amirah', author_name: 'Amirah Zulkifli', avatar_url: null,
       content: 'Finally bought the textbooks. Expensive but necessary!',
       transaction_id: 't-2', hide_amount: true, amount: null, // service never returns it
+      transaction_title: 'Textbooks for the semester',
+      transaction_category: 'Education',
+      transaction_merchant: null,
       like_count: 15, comment_count: 4, created_at: new Date().toISOString(),
     },
   ]
@@ -213,7 +219,10 @@ describe('Community feed', () => {
 
     // Jason's post shows its amount; Amirah's hides it despite having one
     expect(screen.getByText(/RM 28\.00/)).toBeInTheDocument()
-    expect(screen.getAllByText(/shared this transaction privately/i).length).toBeGreaterThan(0)
+    // Hidden posts render the card with a lock pill and title, never an amount
+    expect(screen.getAllByText('Hidden').length).toBeGreaterThan(0)
+    expect(screen.getByText('Textbooks for the semester')).toBeInTheDocument()
+    expect(screen.queryByText(/RM 20\.00/)).not.toBeInTheDocument()
   })
 
   it('renders the initial liked state from getFeedPosts', async () => {
@@ -410,6 +419,13 @@ describe('Community feed', () => {
       transactionId: 'tx-nasi',
       hideAmount: true,
       imageUrl: null,
+      photoPaths: expect.any(Array),
+      snapshot: {
+        title: 'Nasi lemak',
+        category: 'Food & Drinks',
+        merchant: null,
+        amount: '8.50',
+      },
     })
     expect(await screen.findByText('My first post')).toBeInTheDocument()
     // Success toast + both dialogs close

@@ -79,6 +79,7 @@ describe('socialService <-> page contract (real service, mocked client)', () => 
   it('createPost maps the page-level imageUrl param to the image_url column', async () => {
     const responses = [
       { data: postRow({ image_url: 'https://x/y.jpg' }), error: null }, // insert.select
+      { data: null, error: null }, // post_photos gallery insert
       { data: [{ id: 'u1', full_name: 'Me', avatar_url: null }], error: null }, // profiles
     ]
     calls.onFrom = () => responses.shift() ?? { data: null, error: null }

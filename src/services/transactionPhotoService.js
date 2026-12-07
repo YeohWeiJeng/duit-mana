@@ -88,3 +88,41 @@ export async function getPhotoCounts(transactionIds) {
   }
   return counts
 }
+
+/**
+ * Copies every attached photo of a transaction into the `post-images`
+ * bucket so they can be shown on a community post. Downloads each
+ * expense-photos file (owner read) and re-uploads it under the user's
+ * post-images folder (owner write). Returns the public URLs of the copies.
+ */
+export async function copyTransactionPhotosToPost(transactionId, userId) {
+  const rows = await getTransactionPhotos(transactionId)
+  const copied = []
+  for (const row of rows) {
+    // Download the private source file
+    const { data: blobRes, error: dlErr } = await supabase.storage
+      .from('expense-photos')
+      .download(row.storage_path)
+    if (dlErr || !blobRes) continue
+
+    // Upload to post-images under the user's folder. A UUID suffix
+    // guarantees no filename collisions when several photos are copied
+    // within the same millisecond.
+    const ext = row.storage_path.split('.').pop()?.toLowerCase() ?? 'jpg'
+    const uniqueId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.floor(Math.random() * 1e9)}`
+    const destPath = `${userId}/${uniqueId}.${ext}`
+    const { error: upErr } = await supabase.storage
+      .from('post-images')
+      .upload(destPath, blobRes, { contentType: blobRes.type, upsert: false })
+    if (upErr) continue
+
+    const { data: pub } = supabase.storage
+      .from('post-images')
+      .getPublicUrl(destPath)
+    copied.push(pub?.publicUrl ?? null)
+  }
+  return copied.filter(Boolean)
+}

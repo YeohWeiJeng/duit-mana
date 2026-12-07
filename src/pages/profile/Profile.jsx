@@ -172,7 +172,10 @@ function EditPostModal({ open, onClose, initial, onRequestConfirm, transactions:
   const attachOptions = txQuery.trim()
     ? MY_EXPENSES.filter(
         (t) =>
-          t.description.toLowerCase().includes(txQuery.trim().toLowerCase()) ||
+          (t.title ?? t.description ?? '')
+            .toLowerCase()
+            .includes(txQuery.trim().toLowerCase()) ||
+          (t.description ?? '').toLowerCase().includes(txQuery.trim().toLowerCase()) ||
           t.category_name.toLowerCase().includes(txQuery.trim().toLowerCase())
       )
     : MY_EXPENSES.slice(0, 5)
@@ -191,6 +194,14 @@ function EditPostModal({ open, onClose, initial, onRequestConfirm, transactions:
       transactionId: attached?.id ?? null,
       hideAmount: !!attached && hideAmount,
       amount: attached ? attached.amount : null,
+      snapshot: attached
+        ? {
+            title: attached.title ?? attached.description ?? null,
+            category: attached.category_name ?? null,
+            merchant: attached.merchant ?? null,
+            amount: attached.amount ?? null,
+          }
+        : null,
       photoFile: pendingFile,
       photoAction: pendingFile ? 'replace' : removeRequested ? 'remove' : 'keep',
     })
@@ -371,12 +382,15 @@ function EditPostModal({ open, onClose, initial, onRequestConfirm, transactions:
                       }`}
                     >
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate font-medium">{t.description}</span>
+                        <span className="block truncate font-medium">
+                          {t.title ?? t.description ?? 'Expense'}
+                        </span>
                         <span
                           className={`block truncate text-xs ${
                             selected ? 'text-white/70' : 'text-ink/50'
                           }`}
                         >
+                          {t.description ? `${t.description} · ` : ''}
                           {t.category_name} · {t.account_name}
                         </span>
                       </span>
@@ -1185,6 +1199,7 @@ export default function Profile() {
       transactionId: editDraft.transactionId,
       hideAmount: editDraft.hideAmount,
       imageUrl,
+      snapshot: editDraft.snapshot,
     })
     if (!error) {
       // Clean up the replaced/removed old file best-effort
