@@ -73,6 +73,8 @@ vi.mock('../services/expenseService', () => ({
     { id: 1, name: 'Food & Drinks', transaction_type: 'expense' },
   ]),
   validateTransaction: vi.fn(() => null),
+  // main's tax feature — the modal imports this
+  resolveTax: vi.fn(async () => null),
 }))
 
 vi.mock('../hooks/useAuth', () => ({
