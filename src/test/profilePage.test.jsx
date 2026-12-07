@@ -301,21 +301,23 @@ describe('Profile page', () => {
     })
 
     await user.click(screen.getAllByLabelText('Edit post')[0])
-    const dialog = screen.getByRole('dialog', { name: 'Edit Post' })
-    const textarea = within(dialog).getByLabelText(/what's on your mind/i)
+    const textarea = within(screen.getByRole('dialog', { name: 'Edit Post' })).getByLabelText(
+      /what's on your mind/i
+    )
     await user.clear(textarea)
     await user.type(textarea, 'Doomed edit')
 
-    await user.click(within(dialog).getByRole('button', { name: 'Save Changes' }))
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
     const confirm = screen.getByRole('alertdialog')
     await user.click(within(confirm).getByRole('button', { name: 'Save Changes' }))
 
-    // Confirm closed; edit modal open with content intact + error banner
+    // Confirm closed; the edit modal re-opens with content intact + error banner
     await waitFor(() => {
       expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     })
-    expect(screen.getByRole('dialog', { name: 'Edit Post' })).toBeInTheDocument()
-    expect(within(dialog).getByLabelText(/what's on your mind/i).value).toBe('Doomed edit')
+    const retryDialog = screen.getByRole('dialog', { name: 'Edit Post' })
+    expect(retryDialog).toBeInTheDocument()
+    expect(within(retryDialog).getByLabelText(/what's on your mind/i).value).toBe('Doomed edit')
     expect(await screen.findByText(/could not save your changes\./i)).toBeInTheDocument()
   })
 

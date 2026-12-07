@@ -1608,7 +1608,10 @@ export default function Profile() {
     if (error) {
       if (uploadedPath) await deletePostImage(uploadedPath) // no orphans
       setPostError(error)
-      setEditDraft(null) // close the confirm dialog, keep the edit modal
+      // Re-open the edit modal so the user can retry with their draft
+      // intact; the confirm dialog itself closes.
+      setEditingPost({ ...editingPost, content: editDraft.content })
+      setEditDraft(null)
       return
     }
     setEditDraft(null)
@@ -1717,7 +1720,7 @@ export default function Profile() {
                 stat.label === 'Total Balance' ? 'bg-periwinkle/50' : 'bg-white'
               }`}
             >
-              <p className="break-words text-sm font-bold text-ink">{stat.value}</p>
+              <p className="wrap-break-word text-sm font-bold text-ink">{stat.value}</p>
               <p className="mt-0.5 text-[11px] font-medium text-ink/50">{stat.label}</p>
             </div>
           ))}
@@ -2000,8 +2003,12 @@ export default function Profile() {
           </form>
         </Modal>
 
-        {/* Edit post modal (shared composer with initial prefill) */}
-        {editingPost && (
+        {/* Edit post modal (shared composer with initial prefill).
+            Closed as soon as the draft moves to the confirm dialog so the
+            two modal layers never stack — on slow CI boxes a stacked
+            overlay can intercept the confirm click before React commits
+            the dialog's disabled state, silently dropping the save. */}
+        {editingPost && !editDraft && (
           <EditPostModal
             open
             onClose={() => setEditingPost(null)}
