@@ -13,9 +13,17 @@ vi.mock('../lib/supabaseClient', () => ({
       onAuthStateChange: vi.fn(() => ({ data: { subscription: { unsubscribe: vi.fn() } } })),
       signOut: vi.fn(),
     },
-    from: vi.fn(() => ({
-      select: () => ({ eq: () => ({ single: () => Promise.resolve({ data: null, error: null }) }) }),
-    })),
+    from: vi.fn(() => {
+      // Fully chainable builder: any method order works, terminal await
+      // resolves with empty data.
+      const builder = {}
+      for (const m of ['select', 'eq', 'order', 'limit', 'single', 'insert', 'update', 'delete']) {
+        builder[m] = vi.fn(() => builder)
+      }
+      builder.then = (resolve) =>
+        Promise.resolve({ data: [], error: null }).then(resolve)
+      return builder
+    }),
   },
 }))
 
