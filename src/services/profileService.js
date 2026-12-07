@@ -69,3 +69,15 @@ export async function deleteAvatar(userId, path) {
     .eq('id', userId)
   if (dbErr) throw dbErr
 }
+
+/** Updates the user's display name in profiles. */
+export async function updateProfileName(userId, name) {
+  const { data, error } = await supabase
+    .from('profiles')
+    .update({ full_name: name.trim().slice(0, 80) })
+    .eq('id', userId)
+    .select('id, full_name, avatar_url')
+    .single()
+  if (error) throw error
+  return data
+}

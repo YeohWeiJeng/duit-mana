@@ -43,7 +43,12 @@ import { Avatar } from '../../components/common/Navbar'
 import { useAuth } from '../../contexts/AuthContext'
 import profile from '../../data/mock/profile.json'
 import { getAccounts, updateAccount as updateAccountApi, addAccount as addAccountApi, deleteAccount as deleteAccountApi, computeBalances } from '../../services/accountService'
-import { uploadAvatar, getAvatarUrl, deleteAvatar } from '../../services/profileService'
+import {
+  uploadAvatar,
+  getAvatarUrl,
+  deleteAvatar,
+  updateProfileName,
+} from '../../services/profileService'
 import {
   getTransactions,
   addTransaction as addTransactionApi,
@@ -1043,6 +1048,10 @@ export default function Profile() {
   const [avatarUrl, setAvatarUrl] = useState(null)
   const [avatarBusy, setAvatarBusy] = useState(false)
   const [avatarError, setAvatarError] = useState(null)
+  const [editAvatarFile, setEditAvatarFile] = useState(null)
+  const [avatarPreview, setAvatarPreview] = useState(null)
+  const [editAvatarInputRef, setEditAvatarInputRef] = useState(null)
+  const [savingProfile, setSavingProfile] = useState(false)
   const avatarInputRef = useRef(null)
 
   // Resolve the signed URL whenever the stored avatar_url changes
@@ -1194,15 +1203,43 @@ export default function Profile() {
   const pageShown = Math.min(page, Math.max(1, Math.ceil(mine.length / POSTS_PER_PAGE)))
   const visible = mine.slice((pageShown - 1) * POSTS_PER_PAGE, pageShown * POSTS_PER_PAGE)
 
-  function saveProfileName(e) {
+  async function saveProfileName(e) {
     e.preventDefault()
     if (!name.trim()) {
       setNameError('Please enter your name.')
       return
     }
-    setLocalName(name.trim())
+    setSavingProfile(true)
     setNameError('')
-    setEditOpen(false)
+    try {
+      // Persist the name
+      await updateProfileName(user.id, name.trim())
+      setLocalName(name.trim())
+
+      // Persist the avatar (upload new / delete removed)
+      if (editAvatarFile) {
+        const path = await uploadAvatar(
+          editAvatarFile,
+          user.id,
+          storedAvatarPath
+        )
+        await refreshProfile()
+        const url = await getAvatarUrl(path)
+        setAvatarUrl(url)
+        setEditAvatarFile(null)
+        setAvatarPreview(null)
+      } else if (avatarPreview === null && !avatarUrl && storedAvatarPath) {
+        await deleteAvatar(user.id, storedAvatarPath)
+        await refreshProfile()
+        setAvatarUrl(null)
+      }
+
+      setEditOpen(false)
+    } catch (err) {
+      setNameError(err.message ?? 'Could not save your profile.')
+    } finally {
+      setSavingProfile(false)
+    }
   }
 
   // Opening the edit form seeds it with the CURRENT displayed name —
@@ -1604,10 +1641,52 @@ export default function Profile() {
                 className="w-full rounded-xl border border-primary-light bg-white px-4 py-2.5 text-sm text-ink outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20"
               />
             </div>
-            <p className="text-xs text-ink/50">
-              Profile photos arrive with the backend phase (Supabase
-              Storage) — for now your avatar shows your initials.
-            </p>
+            <div>
+              <label className="mb-1 block text-sm font-medium text-ink/80" htmlFor="profile-avatar">
+                Profile photo
+              </label>
+              <div className="flex items-center gap-3">
+                {(avatarPreview ?? avatarUrl) && (
+                  <img
+                    src={avatarPreview ?? avatarUrl}
+                    alt="Profile photo preview"
+                    className="h-16 w-16 rounded-full border border-primary-light object-cover"
+                  />
+                )}
+                <input
+                  ref={editAvatarInputRef}
+                  id="profile-avatar"
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="min-w-0 flex-1 rounded-xl border border-dashed border-primary-light bg-primary-light/10 px-3 py-2 text-xs text-ink/60 file:mr-2 file:rounded-lg file:border-0 file:bg-primary file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-white"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0]
+                    if (!file) return
+                    setEditAvatarFile(file)
+                    setAvatarPreview(URL.createObjectURL(file))
+                  }}
+                />
+              </div>
+              {(avatarPreview || avatarUrl) && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setEditAvatarFile(null)
+                    setAvatarPreview(null)
+                    try {
+                      await deleteAvatar(user.id, storedAvatarPath)
+                      await refreshProfile()
+                      setAvatarUrl(null)
+                    } catch {
+                      /* non-fatal */
+                    }
+                  }}
+                  className="mt-1 text-xs text-expense hover:underline"
+                >
+                  Remove photo
+                </button>
+              )}
+            </div>
             <div className="flex gap-2 pt-1">
               <Button
                 type="button"
@@ -1617,8 +1696,8 @@ export default function Profile() {
               >
                 Cancel
               </Button>
-              <Button type="submit" className="flex-1">
-                Save
+              <Button type="submit" className="flex-1" disabled={savingProfile}>
+                {savingProfile ? 'Saving…' : 'Save'}
               </Button>
             </div>
           </form>
