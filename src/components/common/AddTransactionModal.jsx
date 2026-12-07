@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import Modal from './Modal'
 import Button from './Button'
+import { X } from 'lucide-react'
 import { getAccounts } from '../../services/accountService'
 import {
   addTransaction,
@@ -14,7 +15,12 @@ import {
   getCategories,
   addCategory,
 } from '../../services/expenseService'
-import { uploadReceipt } from '../../services/receiptStorage'
+import {
+  addTransactionPhoto,
+  getTransactionPhotos,
+  getTransactionPhotoUrl,
+  deleteTransactionPhoto,
+} from '../../services/transactionPhotoService'
 import { supabase } from '../../lib/supabaseClient'
 
 const inputClass =
@@ -78,10 +84,42 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
   const [error, setError] = useState('')
   const [newCatName, setNewCatName] = useState('')
   const [addingCat, setAddingCat] = useState(false)
+
+  // Photo state (multi):
+  //  - newPhotos: [{file, previewUrl}] picked this session (add mode or
+  //    added in edit mode)
+  //  - existingPhotos: [{id, storage_path, url}] saved photos (edit mode)
+  const [newPhotos, setNewPhotos] = useState([])
+  const [existingPhotos, setExistingPhotos] = useState([])
+
+  // Load saved photos when the seed (edit target) changes
+  useEffect(() => {
+    if (!formSeed?.id) {
+      Promise.resolve().then(() => setExistingPhotos([]))
+      return
+    }
+    let cancelled = false
+    getTransactionPhotos(formSeed.id).then(async (rows) => {
+      if (cancelled) return
+      const withUrls = await Promise.all(
+        rows.map(async (r) => ({
+          ...r,
+          url: await getTransactionPhotoUrl(r.storage_path),
+        }))
+      )
+      if (!cancelled) setExistingPhotos(withUrls)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [formSeed?.id])
+
   if (formSeed !== seedKey) {
     setSeedKey(formSeed)
     setForm(formFrom(formSeed))
     setError('')
+    setNewPhotos([])
+    setExistingPhotos([])
     // Load pickers fresh each open so a newly added account appears
     getAccounts()
       .then(setAccounts)
@@ -136,6 +174,32 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
   const [saving, setSaving] = useState(false)
 
   const editing = !!transaction
+
+  // Multi-photo handlers
+  function handlePhotosChange(e) {
+    const files = Array.from(e.target.files ?? [])
+    if (files.length === 0) return
+    setNewPhotos((prev) => [
+      ...prev,
+      ...files.map((f) => ({ file: f, previewUrl: URL.createObjectURL(f) })),
+    ])
+    e.target.value = '' // allow re-adding the same file later
+  }
+
+  function removeNewPhoto(idx) {
+    setNewPhotos((prev) => prev.filter((_, i) => i !== idx))
+  }
+
+  async function removeExistingPhoto(photo) {
+    setError('')
+    try {
+      await deleteTransactionPhoto(photo.id)
+      setExistingPhotos((prev) => prev.filter((p) => p.id !== photo.id))
+    } catch (err) {
+      setError(err.message ?? 'Could not delete the photo.')
+    }
+  }
+
   const relevantCategories = useMemo(
     () => categories.filter((c) => c.transaction_type === form.transaction_type),
     [categories, form.transaction_type]
@@ -173,26 +237,27 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
         saved = await updateTransaction(transaction.id, form)
       } else {
         saved = await addTransaction(form)
+      }
 
-        // Receipt image (from the scan flow): upload to Storage, then
-        // stamp the path on the transaction. A failed upload shouldn't
-        // lose the saved transaction — it just saves without the receipt.
-        const receiptFile = initial?.receiptFile ?? null
-        if (receiptFile) {
-          try {
-            const {
-              data: { user },
-            } = await supabase.auth.getUser()
-            const path = await uploadReceipt(receiptFile, user.id)
-            await supabase
-              .from('transactions')
-              .update({ receipt_url: path })
-              .eq('id', saved.id)
-          } catch {
-            /* receipt upload is best-effort */
-          }
+      // Photos: upload each newly picked photo (both modes). Existing
+      // photos added/removed use the dedicated handlers directly. The
+      // OCR scan flow's receipt file also lands as a transaction photo.
+      const {
+        data: { user },
+      } = await supabase.auth.getUser()
+
+      const uploads = [...newPhotos.map((p) => p.file)]
+      if (!editing && initial?.receiptFile) {
+        uploads.push(initial.receiptFile)
+      }
+      for (const file of uploads) {
+        try {
+          await addTransactionPhoto(saved.id, file, user.id)
+        } catch {
+          /* photo upload is best-effort */
         }
       }
+
       handleClose()
       setForm(formFrom(null))
       setSeedKey(null)
@@ -568,20 +633,63 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
           )}
         </div>
 
-        {/* Receipt upload — deferred to the OCR stage; expenses only */}
-        {!editing && form.transaction_type === 'expense' && (
+        {/* Photos — attach any number of snapshots/receipt photos (expenses only) */}
+        {form.transaction_type === 'expense' && (
           <div>
-            <label className="mb-1 block text-sm font-medium text-ink/80" htmlFor="tx-receipt">
-              Receipt (optional)
+            <label className="mb-1 block text-sm font-medium text-ink/80" htmlFor="tx-photo">
+              Photos (optional)
             </label>
+            {(existingPhotos.length > 0 || newPhotos.length > 0) && (
+              <div className="mb-2 flex flex-wrap gap-2">
+                {/* Saved photos (edit mode) */}
+                {existingPhotos.map((p) => (
+                  <div key={p.id} className="relative">
+                    <img
+                      src={p.url}
+                      alt="Attached expense photo"
+                      className="h-20 w-20 rounded-xl border border-primary-light object-cover"
+                    />
+                    <button
+                      type="button"
+                      aria-label="Remove saved photo"
+                      onClick={() => removeExistingPhoto(p)}
+                      className="absolute -right-1.5 -top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-ink/70 text-white transition hover:bg-expense"
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                ))}
+                {/* Newly picked photos (not yet saved) */}
+                {newPhotos.map((p, idx) => (
+                  <div key={p.previewUrl} className="relative">
+                    <img
+                      src={p.previewUrl}
+                      alt="New expense photo"
+                      className="h-20 w-20 rounded-xl border border-accent/60 object-cover"
+                    />
+                    <button
+                      type="button"
+                      aria-label={`Remove new photo ${idx + 1}`}
+                      onClick={() => removeNewPhoto(idx)}
+                      className="absolute -right-1.5 -top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-ink/70 text-white transition hover:bg-expense"
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
             <input
-              id="tx-receipt"
+              id="tx-photo"
               type="file"
               accept="image/*"
-              disabled
-              title="Receipt upload arrives with the OCR stage"
-              className="w-full rounded-xl border border-dashed border-primary-light bg-primary-light/10 px-4 py-2.5 text-sm text-ink/40 file:mr-3 file:rounded-lg file:border-0 file:bg-primary file:px-3 file:py-1.5 file:text-sm file:font-semibold file:text-white"
+              multiple
+              onChange={handlePhotosChange}
+              className="w-full rounded-xl border border-dashed border-primary-light bg-primary-light/10 px-4 py-2.5 text-sm text-ink/60 file:mr-3 file:rounded-lg file:border-0 file:bg-primary file:px-3 file:py-1.5 file:text-sm file:font-semibold file:text-white"
             />
+            <p className="mt-1 text-xs text-ink/50">
+              Stored privately — only you can view them. Click a photo's × to remove it.
+            </p>
           </div>
         )}
 

@@ -100,6 +100,18 @@ export async function deleteCategory(categoryId) {
   if (error) throw error
 }
 
+/** Renames the user's own custom category. */
+export async function renameCategory(categoryId, name) {
+  const { data, error } = await supabase
+    .from('categories')
+    .update({ name: name.trim().slice(0, 60) })
+    .eq('id', categoryId)
+    .select('id, name, icon, transaction_type, user_id')
+    .single()
+  if (error) throw error
+  return data
+}
+
 /**
  * Validates the form payload shape before insert/update. Returns an error
  * message string or null. Mirrors the DB CHECK (transaction_shape_check):

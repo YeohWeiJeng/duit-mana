@@ -9,6 +9,9 @@ vi.mock('../lib/supabaseClient', () => ({
       getSession: vi.fn().mockResolvedValue({ data: { session: null } }),
       onAuthStateChange: vi.fn(() => ({ data: { subscription: { unsubscribe: vi.fn() } } })),
       signOut: vi.fn(),
+      getUser: vi.fn().mockResolvedValue({
+        data: { user: { id: 'test-user-id' } },
+      }),
     },
     from: vi.fn(() => {
       const builder = {}

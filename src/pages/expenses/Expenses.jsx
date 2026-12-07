@@ -7,6 +7,7 @@ import {
   ArrowDownUp,
   ChevronDown,
   Pencil,
+  X,
   Trash2,
 } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
@@ -16,6 +17,11 @@ import Button from '../../components/common/Button'
 import { useFab } from '../../components/common/FabContext'
 import Dropdown from '../../components/common/Dropdown'
 import { getTransactions, voidTransaction } from '../../services/expenseService'
+import {
+  getTransactionPhotos,
+  getTransactionPhotoUrl,
+  getPhotoCounts,
+} from '../../services/transactionPhotoService'
 import { formatCurrency } from '../../utils/formatCurrency'
 
 const PERIODS = [
@@ -53,8 +59,10 @@ function dateLabel(iso) {
   })
 }
 
-function TransactionRow({ tx, onEdit, onDelete }) {
+function TransactionRow({ tx, onEdit, onDelete, photoCount = 0 }) {
   const [expanded, setExpanded] = useState(false)
+  const [photos, setPhotos] = useState(null) // null = not loaded yet
+  const [lightboxUrl, setLightboxUrl] = useState(null)
   const isIncome = tx.transaction_type === 'income'
   const isTransfer = tx.transaction_type === 'transfer'
   const time = new Date(tx.transaction_date).toLocaleTimeString([], {
@@ -62,6 +70,28 @@ function TransactionRow({ tx, onEdit, onDelete }) {
     minute: '2-digit',
   })
   const items = Array.isArray(tx.items) ? tx.items : []
+
+  // Lazy-load the photo metadata when the row is first expanded
+  const [photosError, setPhotosError] = useState(false)
+  useEffect(() => {
+    if (!expanded || photos !== null) return
+    let cancelled = false
+    getTransactionPhotos(tx.id)
+      .then((rows) => {
+        if (!cancelled) setPhotos(rows)
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setPhotos([])
+          setPhotosError(err.message ?? 'Could not load photos.')
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [expanded, photos !== null, tx.id])
+
+  const hasExtras = items.length > 0 || photoCount > 0
 
   const subline = isTransfer
     ? `Transfer · ${tx.account?.name ?? '—'} → ${tx.to_account?.name ?? '—'}`
@@ -109,19 +139,19 @@ function TransactionRow({ tx, onEdit, onDelete }) {
         <div className="flex w-[104px] shrink-0 items-center justify-end gap-1 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
           <button
             type="button"
-            onClick={() => setExpanded((v) => !v)}
-            aria-expanded={items.length > 0 ? expanded : undefined}
+            onClick={() => hasExtras && setExpanded((v) => !v)}
+            aria-expanded={hasExtras ? expanded : undefined}
             aria-label={
-              items.length > 0
-                ? `${expanded ? 'Hide' : 'Show'} items for ${tx.title}`
+              hasExtras
+                ? `${expanded ? 'Hide' : 'Show'} details for ${tx.title}`
                 : `${tx.title} has no item details`
             }
-            disabled={items.length === 0}
+            disabled={!hasExtras}
             className="rounded-lg p-1.5 text-ink/30 enabled:text-ink/40 enabled:hover:bg-primary-light/40 enabled:hover:text-ink disabled:cursor-default"
           >
             <ChevronDown
               size={15}
-              className={`transition-transform ${expanded && items.length > 0 ? 'rotate-180' : ''}`}
+              className={`transition-transform ${expanded && hasExtras ? 'rotate-180' : ''}`}
             />
           </button>
           <button
@@ -160,7 +190,119 @@ function TransactionRow({ tx, onEdit, onDelete }) {
           ))}
         </ul>
       )}
+      {expanded && photosError && (
+        <p className="mt-2 ml-[52px] rounded-xl border border-expense/30 bg-expense/10 px-3 py-2 text-xs text-expense">
+          Could not load photos: {photosError}
+        </p>
+      )}
+      {expanded && photos === null && photoCount > 0 && (
+        <div className="mt-2 ml-[52px] h-20 w-20 animate-pulse rounded-xl bg-primary-light/30" />
+      )}
+      {expanded && photos !== null && photos.length > 0 && (
+        <div
+          aria-label={`Photos for ${tx.title}`}
+          className="mt-2 ml-[52px] flex flex-wrap gap-2"
+        >
+          {photos.map((p) => (
+            <GalleryPhoto
+              key={p.id}
+              path={p.storage_path}
+              label={`Photo for ${tx.title}`}
+              onOpen={(url) => setLightboxUrl(url)}
+            />
+          ))}
+        </div>
+      )}
+      {lightboxUrl && (
+        <PhotoLightbox
+          url={lightboxUrl}
+          label={`Photo for ${tx.title}`}
+          onClose={() => setLightboxUrl(null)}
+        />
+      )}
     </li>
+  )
+}
+
+/** Loads and renders one private photo via its signed URL. */
+function GalleryPhoto({ path, label, onOpen }) {
+  const [url, setUrl] = useState(null)
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    getTransactionPhotoUrl(path).then((signed) => {
+      if (!cancelled) {
+        if (signed) setUrl(signed)
+        else setFailed(true)
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [path])
+
+  if (failed) {
+    return (
+      <div className="flex h-20 w-20 items-center justify-center rounded-xl border border-primary-light/60 bg-primary-light/10 text-[10px] text-ink/40">
+        Unavailable
+      </div>
+    )
+  }
+  if (!url) {
+    return (
+      <div className="h-20 w-20 animate-pulse rounded-xl bg-primary-light/30" />
+    )
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => onOpen?.(url)}
+      aria-label={`View photo full size: ${label}`}
+      className="group/photo relative overflow-hidden rounded-xl border border-primary-light/60 transition hover:border-primary"
+    >
+      <img
+        src={url}
+        alt={label}
+        className="h-20 w-20 object-cover transition-transform group-hover/photo:scale-105"
+      />
+    </button>
+  )
+}
+
+/** Full-screen lightbox for a photo. Click anywhere or press Escape to close. */
+function PhotoLightbox({ url, label, onClose }) {
+  useEffect(() => {
+    function onKey(e) {
+      if (e.key === 'Escape') onClose?.()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  if (!url) return null
+
+  return (
+    <div
+      role="dialog"
+      aria-label={label}
+      onClick={onClose}
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-ink/80 p-6 backdrop-blur-sm"
+    >
+      <img
+        src={url}
+        alt={label}
+        className="max-h-[90vh] max-w-full rounded-2xl object-contain shadow-[0_24px_64px_rgba(0,0,0,0.5)]"
+      />
+      <button
+        type="button"
+        aria-label="Close photo view"
+        onClick={onClose}
+        className="absolute right-4 top-4 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/30"
+      >
+        <X size={20} />
+      </button>
+    </div>
   )
 }
 
@@ -182,6 +324,7 @@ export default function Expenses() {
   const [filter, setFilter] = useState('all')
   const [search, setSearch] = useState('')
   const [modalOpenState, setModalOpen] = useState(false)
+  const [photoCounts, setPhotoCounts] = useState(new Map())
   const [editingTx, setEditingTx] = useState(null)
   const [deletingTx, setDeletingTx] = useState(null)
   const [sort, setSort] = useState('newest')
@@ -204,10 +347,18 @@ export default function Expenses() {
   const load = useCallback(() => {
     let cancelled = false
     getTransactions()
-      .then((rows) => {
+      .then(async (rows) => {
         if (cancelled) return
         setTransactions(rows)
         setLoadError('')
+        // Photo counts per transaction: decides which rows can expand
+        try {
+          setPhotoCounts(
+            await getPhotoCounts(rows.map((r) => r.id))
+          )
+        } catch {
+          /* non-fatal: rows just won't show photo chevrons */
+        }
       })
       .catch((err) => {
         if (!cancelled) setLoadError(err.message ?? 'Could not load transactions.')
@@ -500,7 +651,7 @@ export default function Expenses() {
           >
             <ul aria-label="Transactions" className="divide-y divide-primary-light/40">
               {filtered.map((tx) => (
-                <TransactionRow key={tx.id} tx={tx} {...rowProps} />
+                <TransactionRow key={tx.id} tx={tx} photoCount={photoCounts.get(tx.id) ?? 0} {...rowProps} />
               ))}
             </ul>
           </section>
@@ -516,7 +667,7 @@ export default function Expenses() {
               </h2>
               <ul className="divide-y divide-primary-light/40">
                 {dayTransactions.map((tx) => (
-                  <TransactionRow key={tx.id} tx={tx} {...rowProps} />
+                  <TransactionRow key={tx.id} tx={tx} photoCount={photoCounts.get(tx.id) ?? 0} {...rowProps} />
                 ))}
               </ul>
             </section>

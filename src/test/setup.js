@@ -57,6 +57,9 @@ vi.mock('../lib/supabaseClient', () => {
         signOut: vi.fn().mockResolvedValue({ error: null }),
         signInWithPassword: vi.fn(),
         signUp: vi.fn(),
+        getUser: vi.fn().mockResolvedValue({
+          data: { user: { id: 'test-user-id' } },
+        }),
       },
       from: vi.fn(() => makeQueryMock()),
       storage: {

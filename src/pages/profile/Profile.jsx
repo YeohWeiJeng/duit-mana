@@ -20,6 +20,7 @@ import {
   Pencil,
   Search,
   Trash2,
+  Tag,
   Wallet,
   X,
 } from 'lucide-react'
@@ -42,7 +43,14 @@ import { Avatar } from '../../components/common/Navbar'
 import { useAuth } from '../../contexts/AuthContext'
 import profile from '../../data/mock/profile.json'
 import { getAccounts, updateAccount as updateAccountApi, addAccount as addAccountApi, deleteAccount as deleteAccountApi, computeBalances } from '../../services/accountService'
-import { getTransactions, addTransaction as addTransactionApi, getCategories } from '../../services/expenseService'
+import {
+  getTransactions,
+  addTransaction as addTransactionApi,
+  getCategories,
+  addCategory as addCategoryApi,
+  deleteCategory as deleteCategoryApi,
+  renameCategory as renameCategoryApi,
+} from '../../services/expenseService'
 
 /** Looks up a global category id by name, scoped to the transaction type. */
 async function findCategoryId(name, transactionType) {
@@ -747,6 +755,237 @@ function EditAccountModal({ open, onClose, account, currentBalance, onSave }) {
   )
 }
 
+/** Manage Categories — lists the user's custom categories with inline
+    rename/delete; adding happens here too. Global defaults are shown
+    read-only for reference. Custom categories with transactions attached
+    can still be deleted: those transactions keep the category_id (it
+    simply no longer joins to a name, rendering as "Uncategorised"). */
+function ManageCategoriesSection({ categories, onReload }) {
+  const [newName, setNewName] = useState('')
+  const [newType, setNewType] = useState('expense')
+  const [error, setError] = useState('')
+  const [busyId, setBusyId] = useState(null)
+  const [renamingId, setRenamingId] = useState(null)
+  const [renameValue, setRenameValue] = useState('')
+
+  const custom = categories.filter((c) => c.user_id)
+  const globals = categories.filter((c) => !c.user_id)
+
+  async function submit(e) {
+    e.preventDefault()
+    setError('')
+    if (!newName.trim()) {
+      setError('Please enter a category name.')
+      return
+    }
+    try {
+      await addCategoryApi({ name: newName, transaction_type: newType })
+      setNewName('')
+      onReload()
+    } catch (err) {
+      setError(
+        err.message?.includes('duplicate')
+          ? 'You already have a custom category with that name.'
+          : err.message ?? 'Could not create the category.'
+      )
+    }
+  }
+
+  async function handleRename(id) {
+    setError('')
+    if (!renameValue.trim()) {
+      setRenamingId(null)
+      return
+    }
+    setBusyId(id)
+    try {
+      await renameCategoryApi(id, renameValue)
+      setRenamingId(null)
+      onReload()
+    } catch (err) {
+      setError(err.message ?? 'Could not rename the category.')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function handleDelete(id) {
+    setError('')
+    setBusyId(id)
+    try {
+      await deleteCategoryApi(id)
+      onReload()
+    } catch (err) {
+      setError(err.message ?? 'Could not delete the category.')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const inputClass =
+    'w-full rounded-xl border border-primary-light bg-white px-4 py-2.5 text-sm text-ink placeholder-ink/40 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20'
+
+  function renderRow(c) {
+    const isRenaming = renamingId === c.id
+    return (
+      <li key={c.id} className="flex items-center gap-2 px-4 py-2.5">
+        {isRenaming ? (
+          <>
+            <input
+              type="text"
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleRename(c.id)
+                if (e.key === 'Escape') setRenamingId(null)
+              }}
+              aria-label={`Rename category ${c.name}`}
+              autoFocus
+              className={`${inputClass} min-w-0 flex-1 !py-1.5 text-xs`}
+            />
+            <button
+              type="button"
+              disabled={busyId === c.id}
+              onClick={() => handleRename(c.id)}
+              aria-label={`Save rename for ${c.name}`}
+              className="shrink-0 rounded-full bg-primary px-3 py-1 text-xs font-semibold text-white disabled:opacity-50"
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              onClick={() => setRenamingId(null)}
+              className="shrink-0 text-xs text-ink/50 hover:text-ink"
+            >
+              Cancel
+            </button>
+          </>
+        ) : (
+          <>
+            <span className="min-w-0 flex-1 truncate text-sm text-ink">
+              {c.name}
+              {c.user_id && (
+                <span className="ml-2 rounded-full bg-primary-light/40 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-ink/50">
+                  custom
+                </span>
+              )}
+            </span>
+            <span className="shrink-0 rounded-full bg-primary-light/25 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-ink/50">
+              {c.transaction_type}
+            </span>
+            {c.user_id && (
+              <>
+                <button
+                  type="button"
+                  aria-label={`Rename category ${c.name}`}
+                  onClick={() => {
+                    setRenamingId(c.id)
+                    setRenameValue(c.name)
+                  }}
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-ink/40 transition hover:bg-primary-light/30 hover:text-primary"
+                >
+                  <Pencil size={13} />
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Delete category ${c.name}`}
+                  disabled={busyId === c.id}
+                  onClick={() => handleDelete(c.id)}
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-ink/40 transition hover:bg-expense/10 hover:text-expense disabled:opacity-40"
+                >
+                  <Trash2 size={13} />
+                </button>
+              </>
+            )}
+          </>
+        )}
+      </li>
+    )
+  }
+
+  return (
+    <section
+      aria-labelledby="categories-heading"
+      className="overflow-hidden rounded-card border border-primary-light/60 bg-white shadow-card"
+    >
+      <div className="flex items-center gap-2 border-b border-primary-light/50 bg-primary-light/20 px-4 py-2">
+        <Tag size={14} className="text-ink/60" />
+        <h2
+          id="categories-heading"
+          className="text-xs font-semibold uppercase tracking-wide text-ink/60"
+        >
+          My Categories
+        </h2>
+      </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="mx-4 mt-3 rounded-xl border border-expense/30 bg-expense/10 px-3 py-2 text-xs text-expense"
+        >
+          {error}
+        </div>
+      )}
+
+      <ul className="divide-y divide-primary-light/40">
+        {custom.map(renderRow)}
+        {custom.length === 0 && (
+          <li className="px-4 py-3 text-center text-xs text-ink/50">
+            No custom categories yet — add one below.
+          </li>
+        )}
+      </ul>
+
+      <form
+        onSubmit={submit}
+        className="flex items-center gap-2 border-t border-primary-light/50 px-4 py-3"
+      >
+        <input
+          type="text"
+          value={newName}
+          onChange={(e) => setNewName(e.target.value)}
+          aria-label="New category name"
+          placeholder="New category name"
+          className={`${inputClass} min-w-0 flex-1 !py-1.5 text-xs`}
+        />
+        <select
+          value={newType}
+          onChange={(e) => setNewType(e.target.value)}
+          aria-label="New category type"
+          className="shrink-0 rounded-lg border border-primary-light bg-white px-2 py-1.5 text-xs text-ink outline-none focus:border-primary"
+        >
+          <option value="expense">Expense</option>
+          <option value="income">Income</option>
+        </select>
+        <button
+          type="submit"
+          disabled={!newName.trim()}
+          aria-label="Add category"
+          className="shrink-0 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-primary/90 disabled:opacity-50"
+        >
+          <Plus size={14} />
+        </button>
+      </form>
+
+      {globals.length > 0 && (
+        <details className="border-t border-primary-light/50 px-4 py-2">
+          <summary className="cursor-pointer text-xs text-ink/50">
+            Default categories ({globals.length}) — read-only
+          </summary>
+          <ul className="mt-1 space-y-0.5 pb-1">
+            {globals.map((g) => (
+              <li key={g.id} className="flex items-center justify-between text-xs text-ink/50">
+                <span>{g.name}</span>
+                <span className="uppercase">{g.transaction_type}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
+  )
+}
+
 export default function Profile() {
   const { user, profile: userProfile, loading: authLoading, logout } = useAuth()
   const navigate = useNavigate()
@@ -777,6 +1016,17 @@ export default function Profile() {
   const [emailNotif, setEmailNotif] = useState(true)
   const [accounts, setAccounts] = useState([])
   const [balances, setBalances] = useState({})
+  const [categories, setCategories] = useState([])
+
+  // Custom-category management data
+  async function reloadCategories() {
+    setCategories(await getCategories())
+  }
+
+  useEffect(() => {
+    reloadCategories().catch(() => setCategories([]))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // My module's data: accounts + balances from Supabase
   async function reloadAccounts() {
@@ -1069,7 +1319,13 @@ export default function Profile() {
           </div>
         </section>
 
-        {/* D. Preferences (demo — backend phase stores these) */}
+        {/* D. Manage categories (custom expense/income categories) */}
+        <ManageCategoriesSection
+          categories={categories}
+          onReload={reloadCategories}
+        />
+
+        {/* D2. Preferences (demo — backend phase stores these) */}
         <section
           aria-labelledby="prefs-heading"
           className="rounded-card border border-primary-light/60 bg-white p-5 shadow-card"
