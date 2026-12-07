@@ -300,12 +300,17 @@ export default function Captures() {
                 aria-labelledby="decisions-heading"
                 className="rounded-card border border-primary-light/60 bg-white p-5 shadow-card"
               >
-                <h2
-                  id="decisions-heading"
-                  className="text-base font-semibold text-ink"
-                >
-                  Recent decisions
-                </h2>
+                <div className="flex flex-wrap items-baseline gap-x-2">
+                  <h2
+                    id="decisions-heading"
+                    className="text-base font-semibold text-ink"
+                  >
+                    Recent decisions
+                  </h2>
+                  <span className="text-xs text-ink/40">
+                    last 48 hours only
+                  </span>
+                </div>
                 <ul className="mt-2 divide-y divide-primary-light/40">
                   {decisions.map((c) => (
                     <DecisionRow key={c.id} capture={c} />
