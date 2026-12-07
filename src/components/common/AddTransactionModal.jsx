@@ -12,6 +12,7 @@ import {
   updateTransaction,
   validateTransaction,
   getCategories,
+  addCategory,
 } from '../../services/expenseService'
 import { uploadReceipt } from '../../services/receiptStorage'
 import { supabase } from '../../lib/supabaseClient'
@@ -75,6 +76,8 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
   const [seedKey, setSeedKey] = useState(formSeed)
   const [form, setForm] = useState(() => formFrom(formSeed))
   const [error, setError] = useState('')
+  const [newCatName, setNewCatName] = useState('')
+  const [addingCat, setAddingCat] = useState(false)
   if (formSeed !== seedKey) {
     setSeedKey(formSeed)
     setForm(formFrom(formSeed))
@@ -106,6 +109,29 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
 
   function setField(key, value) {
     setForm((f) => ({ ...f, [key]: value }))
+  }
+
+  // Inline custom-category creation: inserts via the service, selects it
+  async function handleAddCategory() {
+    if (!newCatName.trim()) return
+    setAddingCat(true)
+    try {
+      const created = await addCategory({
+        name: newCatName,
+        transaction_type: form.transaction_type,
+      })
+      setCategories((prev) => [...prev, created])
+      setField('category_id', String(created.id))
+      setNewCatName('')
+    } catch (err) {
+      setError(
+        err.message?.includes('duplicate')
+          ? 'You already have a category with that name.'
+          : err.message ?? 'Could not create the category.'
+      )
+    } finally {
+      setAddingCat(false)
+    }
   }
   const [saving, setSaving] = useState(false)
 
@@ -271,10 +297,56 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
               <option value="">Choose a category</option>
               {relevantCategories.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.name}
+                  {c.user_id ? `${c.name} (custom)` : c.name}
                 </option>
               ))}
             </select>
+            {addingCat ? (
+              <div className="mt-2 flex items-center gap-2">
+                <input
+                  type="text"
+                  value={newCatName}
+                  onChange={(e) => setNewCatName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      handleAddCategory()
+                    }
+                  }}
+                  aria-label="New category name"
+                  placeholder={`New ${form.transaction_type} category`}
+                  className={`${inputClass} min-w-0 flex-1 !py-1.5 text-xs`}
+                  autoFocus
+                />
+                <button
+                  type="button"
+                  onClick={handleAddCategory}
+                  disabled={!newCatName.trim()}
+                  className="shrink-0 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-primary/90 disabled:opacity-50"
+                >
+                  Add
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddingCat(false)
+                    setNewCatName('')
+                  }}
+                  className="shrink-0 rounded-lg p-1.5 text-ink/40 hover:text-ink"
+                  aria-label="Cancel new category"
+                >
+                  ×
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setAddingCat(true)}
+                className="mt-1 text-xs font-semibold text-primary hover:underline"
+              >
+                + New category
+              </button>
+            )}
           </div>
         )}
 

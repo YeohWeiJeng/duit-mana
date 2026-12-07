@@ -53,14 +53,51 @@ export async function getTransactions(filters = {}) {
   )
 }
 
-/** Global categories for the transaction form pickers. */
+/**
+ * Categories for the transaction form pickers: global defaults plus the
+ * user's own custom categories (migration 023). Custom ones carry
+ * user_id; globals are null.
+ */
 export async function getCategories() {
   const { data, error } = await supabase
     .from('categories')
-    .select('id, name, transaction_type')
+    .select('id, name, icon, transaction_type, user_id')
     .order('id', { ascending: true })
   if (error) throw error
   return data
+}
+
+/**
+ * Creates a custom category for the current user. Duplicate names (same
+ * user, same type) are rejected by the DB's unique index — surfaces as
+ * an error to the caller.
+ */
+export async function addCategory({ name, transaction_type, icon = null }) {
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  const { data, error } = await supabase
+    .from('categories')
+    .insert({
+      user_id: user.id,
+      name: name.trim().slice(0, 60),
+      transaction_type,
+      icon,
+    })
+    .select('id, name, icon, transaction_type, user_id')
+    .single()
+  if (error) throw error
+  return data
+}
+
+/** Deletes the user's own custom category. Globals are protected by RLS. */
+export async function deleteCategory(categoryId) {
+  const { error } = await supabase
+    .from('categories')
+    .delete()
+    .eq('id', categoryId)
+  if (error) throw error
 }
 
 /**
