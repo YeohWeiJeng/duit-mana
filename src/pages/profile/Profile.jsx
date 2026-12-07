@@ -43,6 +43,7 @@ import { Avatar } from '../../components/common/Navbar'
 import { useAuth } from '../../contexts/AuthContext'
 import profile from '../../data/mock/profile.json'
 import { getAccounts, updateAccount as updateAccountApi, addAccount as addAccountApi, deleteAccount as deleteAccountApi, computeBalances } from '../../services/accountService'
+import { uploadAvatar, getAvatarUrl, deleteAvatar } from '../../services/profileService'
 import {
   getTransactions,
   addTransaction as addTransactionApi,
@@ -1001,7 +1002,13 @@ function ManageCategoriesSection({ categories, onReload }) {
 }
 
 export default function Profile() {
-  const { user, profile: userProfile, loading: authLoading, logout } = useAuth()
+  const {
+    user,
+    profile: userProfile,
+    loading: authLoading,
+    logout,
+    refreshProfile,
+  } = useAuth()
   const navigate = useNavigate()
   const [posts, setPosts] = useState(null) // null = loading, [] = empty
   const [editOpen, setEditOpen] = useState(false)
@@ -1031,6 +1038,45 @@ export default function Profile() {
   const [accounts, setAccounts] = useState([])
   const [balances, setBalances] = useState({})
   const [categories, setCategories] = useState([])
+
+  // Avatar: signed URL of the stored photo (null = initials fallback)
+  const [avatarUrl, setAvatarUrl] = useState(null)
+  const [avatarBusy, setAvatarBusy] = useState(false)
+  const [avatarError, setAvatarError] = useState(null)
+  const avatarInputRef = useRef(null)
+
+  // Resolve the signed URL whenever the stored avatar_url changes
+  const storedAvatarPath = userProfile?.avatar_url ?? null
+  useEffect(() => {
+    if (!storedAvatarPath) {
+      setAvatarUrl(null)
+      return
+    }
+    let cancelled = false
+    getAvatarUrl(storedAvatarPath).then((url) => {
+      if (!cancelled && url) setAvatarUrl(url)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [storedAvatarPath])
+
+  async function handleAvatarChange(e) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setAvatarBusy(true)
+    setAvatarError(null)
+    try {
+      await uploadAvatar(file, user.id, storedAvatarPath)
+      await refreshProfile()
+      setToast({ message: 'Profile photo updated', tone: 'success' })
+    } catch (err) {
+      setAvatarError(err.message ?? 'Could not update the photo.')
+    } finally {
+      setAvatarBusy(false)
+      e.target.value = ''
+    }
+  }
 
   // Custom-category management data
   async function reloadCategories() {
@@ -1250,7 +1296,34 @@ export default function Profile() {
           className="overflow-hidden rounded-card bg-linear-to-r from-primary to-primary/70 p-6 text-white shadow-[0_12px_32px_rgba(62,54,176,0.35)]"
         >
           <div className="flex items-center gap-4">
-            <Avatar name={displayName} size="lg" colorIndex={1} />
+            {/* Avatar: click to upload/replace the profile photo */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => avatarInputRef.current?.click()}
+                disabled={avatarBusy}
+                aria-label="Change profile photo"
+                className="group relative block rounded-full"
+              >
+                <Avatar
+                  name={displayName}
+                  size="lg"
+                  url={avatarUrl}
+                  colorIndex={1}
+                />
+                <span className="absolute inset-0 flex items-center justify-center rounded-full bg-ink/50 text-xs font-semibold text-white opacity-0 transition group-hover:opacity-100">
+                  {avatarBusy ? '…' : 'Edit'}
+                </span>
+              </button>
+              <input
+                ref={avatarInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="hidden"
+                aria-hidden="true"
+                onChange={handleAvatarChange}
+              />
+            </div>
             <div className="min-w-0 flex-1">
               <h2 className="truncate text-xl font-bold">{displayName}</h2>
               <p className="mt-1 flex items-center gap-1.5 text-sm text-white/80">
@@ -1263,6 +1336,11 @@ export default function Profile() {
               Edit Profile
             </Button>
           </div>
+          {avatarError && (
+            <p role="alert" className="mt-2 text-xs text-white/90">
+              {avatarError}
+            </p>
+          )}
         </section>
 
         {/* B. Stats strip (5 tiles) */}

@@ -1,0 +1,71 @@
+import { supabase } from '../lib/supabaseClient'
+
+/**
+ * profileService — avatar upload/view and profile updates for the
+ * logged-in user. Avatars live in the PRIVATE `avatars` bucket under
+ * `<user_id>/<uuid>.<ext>` and are displayed via short-lived signed
+ * URLs (migration 028).
+ */
+
+const BUCKET = 'avatars'
+
+/**
+ * Uploads an avatar (replacing any previous one), updates
+ * profiles.avatar_url, and returns the new storage path.
+ * Upsert-style: the old file is deleted best-effort after a successful
+ * upload so the bucket doesn't accumulate orphans.
+ */
+export async function uploadAvatar(file, userId, previousPath = null) {
+  if (!file) throw new Error('Missing image file.')
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error('Photo must be 5 MB or smaller.')
+  }
+  const isImage =
+    (file.type && file.type.startsWith('image/')) ||
+    ['heic', 'heif'].includes((file.name.split('.').pop() || '').toLowerCase())
+  if (!isImage) {
+    throw new Error('Please choose an image file (JPG, PNG or WebP).')
+  }
+
+  const ext = (file.name.split('.').pop() || '').toLowerCase() || 'jpg'
+  const path = `${userId}/${crypto.randomUUID()}.${ext}`
+
+  const { error: upErr } = await supabase.storage
+    .from(BUCKET)
+    .upload(path, file, { contentType: file.type, upsert: false })
+  if (upErr) throw upErr
+
+  const { error: dbErr } = await supabase
+    .from('profiles')
+    .update({ avatar_url: path })
+    .eq('id', userId)
+  if (dbErr) throw dbErr
+
+  // Best-effort cleanup of the replaced file
+  if (previousPath) {
+    await supabase.storage.from(BUCKET).remove([previousPath]).catch?.(() => {})
+  }
+  return path
+}
+
+/** Short-lived signed URL for displaying an avatar. */
+export async function getAvatarUrl(path) {
+  if (!path) return null
+  const { data, error } = await supabase.storage
+    .from(BUCKET)
+    .createSignedUrl(path, 60 * 60)
+  if (error) return null
+  return data?.signedUrl ?? null
+}
+
+/** Removes the stored avatar file and clears profiles.avatar_url. */
+export async function deleteAvatar(userId, path) {
+  if (!path) return
+  const { error } = await supabase.storage.from(BUCKET).remove([path])
+  if (error) throw error
+  const { error: dbErr } = await supabase
+    .from('profiles')
+    .update({ avatar_url: null })
+    .eq('id', userId)
+  if (dbErr) throw dbErr
+}

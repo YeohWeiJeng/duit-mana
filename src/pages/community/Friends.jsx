@@ -26,10 +26,10 @@ import {
 
 /** One pending confirmation, describing which action to run on confirm:
     { kind, target } where target carries the ids/names the action needs. */
-function FriendRow({ name, subtitle, actions }) {
+function FriendRow({ name, subtitle, actions, avatarUrl = null }) {
   return (
     <li className="flex items-center gap-3 px-4 py-3 transition hover:bg-primary-light/15">
-      <Avatar name={name} colorIndex={name.length % 4} />
+      <Avatar name={name} url={avatarUrl} colorIndex={name.length % 4} />
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium text-ink">{name}</p>
         {subtitle && <p className="truncate text-xs text-ink/50">{subtitle}</p>}
@@ -160,7 +160,11 @@ function AddFriendModal({
               const status = statusFor(user)
               return (
                 <li key={user.id} className="flex items-center gap-3 py-2">
-                  <Avatar name={user.full_name} colorIndex={user.full_name.length % 4} />
+                  <Avatar
+                    name={user.full_name}
+                    url={user.avatar_url}
+                    colorIndex={user.full_name.length % 4}
+                  />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium text-ink">{user.full_name}</p>
                   </div>
@@ -395,6 +399,7 @@ export default function Friends() {
                 <FriendRow
                   key={f.id}
                   name={f.full_name}
+                  avatarUrl={f.avatar_url}
                   subtitle="Wants to be your friend"
                   actions={
                     <div className="flex gap-1.5">
@@ -437,6 +442,7 @@ export default function Friends() {
                   <FriendRow
                     key={f.friend_id}
                     name={f.full_name}
+                    avatarUrl={f.avatar_url}
                     actions={
                       <ActionButton
                         label="Remove"
@@ -462,6 +468,7 @@ export default function Friends() {
                 <FriendRow
                   key={f.id}
                   name={f.full_name}
+                  avatarUrl={f.avatar_url}
                   subtitle="Waiting for a response"
                   actions={
                     <ActionButton
@@ -490,6 +497,7 @@ export default function Friends() {
                 <FriendRow
                   key={f.id}
                   name={f.full_name}
+                  avatarUrl={f.avatar_url}
                   subtitle="Declined your friend request"
                   actions={
                     <div className="flex items-center gap-1.5">

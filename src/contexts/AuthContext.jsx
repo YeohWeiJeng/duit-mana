@@ -69,8 +69,25 @@ export function AuthProvider({ children }) {
     if (error) throw error
   }
 
+  // Re-fetches the profile row (used after avatar uploads so the new
+  // avatar_url is available without re-login)
+  async function refreshProfile() {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession()
+    if (!session?.user) return
+    const { data } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', session.user.id)
+      .single()
+    setProfile(data)
+  }
+
   return (
-    <AuthContext.Provider value={{ user, profile, loading, register, login, logout }}>
+    <AuthContext.Provider
+      value={{ user, profile, loading, register, login, logout, refreshProfile }}
+    >
       {children}
     </AuthContext.Provider>
   )

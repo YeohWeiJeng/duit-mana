@@ -23,7 +23,49 @@ async function getProfilesByIds(ids) {
     .select('id, full_name, avatar_url')
     .in('id', ids)
   if (error) return { data: null, error }
-  return { data: new Map(data.map((p) => [p.id, p])), error: null }
+  const profiles = data ?? []
+
+  // Resolve avatar storage paths into usable signed URLs (batched)
+  const paths = profiles
+    .map((p) => p.avatar_url)
+    .filter((p) => p && !isExternalUrl(p))
+  const signedByPath = await resolveAvatarUrls(paths)
+  for (const p of profiles) {
+    if (p.avatar_url && !isExternalUrl(p.avatar_url)) {
+      p.avatar_url = signedByPath.get(p.avatar_url) ?? null
+    }
+  }
+
+  return { data: new Map(profiles.map((p) => [p.id, p])), error: null }
+}
+
+/** True when the value is already a usable URL (not a storage path). */
+function isExternalUrl(value) {
+  return (
+    value.startsWith('http://') ||
+    value.startsWith('https://') ||
+    value.startsWith('blob:') ||
+    value.startsWith('data:') ||
+    value.startsWith('/')
+  )
+}
+
+/**
+ * Batch-resolves avatar storage paths into signed URLs.
+ * Returns a Map { path -> signedUrl } (null value when unavailable).
+ */
+async function resolveAvatarUrls(paths) {
+  const unique = [...new Set(paths.filter(Boolean))]
+  if (unique.length === 0) return new Map()
+  const { data, error } = await supabase.storage
+    .from('avatars')
+    .createSignedUrls(unique, 60 * 60)
+  if (error) return new Map()
+  const map = new Map()
+  for (const item of data ?? []) {
+    map.set(item.path, item.signedUrl ?? null)
+  }
+  return map
 }
 
 /**
@@ -134,13 +176,26 @@ export async function searchUsers(query, currentUserId) {
   const trimmed = query.trim()
   if (!trimmed) return { data: [], error: null }
 
-  const { data, error } = await supabase
+  const { data: profiles, error } = await supabase
     .from('profiles')
     .select('id, full_name, avatar_url')
     .ilike('full_name', `%${trimmed}%`)
     .neq('id', currentUserId)
     .order('full_name')
     .limit(20)
+  if (error) return { data: null, error }
+
+  // Resolve avatar storage paths into signed URLs (batched)
+  const paths = (profiles ?? [])
+    .map((p) => p.avatar_url)
+    .filter((p) => p && !isExternalUrl(p))
+  const signedByPath = await resolveAvatarUrls(paths)
+  const data = (profiles ?? []).map((p) => ({
+    ...p,
+    avatar_url: isExternalUrl(p.avatar_url)
+      ? p.avatar_url
+      : (signedByPath.get(p.avatar_url) ?? null),
+  }))
 
   return { data, error }
 }

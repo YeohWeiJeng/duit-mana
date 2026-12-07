@@ -1,16 +1,17 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Bell, Menu } from 'lucide-react'
 import { useAuth } from '../../contexts/AuthContext'
 import { MobileDrawer } from './Sidebar'
 import NotificationPanel from './NotificationPanel'
 import { useNotifications } from '../../hooks/useNotifications'
+import { getAvatarUrl } from '../../services/profileService'
 import profile from '../../data/mock/profile.json'
 
 const AVATAR_COLORS = ['bg-primary-light', 'bg-accent/30', 'bg-teal', 'bg-periwinkle']
 
 /** Colored initial avatar — teal/sky like the design mockup. */
-export function Avatar({ name, size = 'md', colorIndex }) {
+export function Avatar({ name, size = 'md', colorIndex, url }) {
   const initials = (name || '?')
     .split(' ')
     .map((part) => part[0])
@@ -19,13 +20,48 @@ export function Avatar({ name, size = 'md', colorIndex }) {
     .toUpperCase()
   const color = AVATAR_COLORS[colorIndex ?? 0] ?? AVATAR_COLORS[0]
   const dimension = size === 'lg' ? 'h-12 w-12 text-base' : 'h-9 w-9 text-sm'
+
+  // Raw storage paths (starting with the bucket name) are resolved to
+  // signed URLs; ready-made URLs pass straight through.
+  const isStoragePath =
+    url && !/^(https?:\/\/|blob:|data:|\/)/.test(url)
+  const [resolved, setResolved] = useState(null)
+  const [broken, setBroken] = useState(false)
+
+  useEffect(() => {
+    if (!isStoragePath) return
+    let cancelled = false
+    import('../../services/profileService').then(({ getAvatarUrl }) =>
+      getAvatarUrl(url)
+    ).then((signed) => {
+      if (!cancelled) setResolved(signed ?? null)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [url, isStoragePath])
+
+  const src = isStoragePath ? resolved : url
+
+  // No URL, still resolving, or the image failed to load → initials
+  if (!src || broken) {
+    return (
+      <span
+        className={`flex ${dimension} shrink-0 items-center justify-center rounded-full font-semibold text-ink ${color}`}
+        aria-hidden="true"
+      >
+        {initials}
+      </span>
+    )
+  }
+
   return (
-    <span
-      className={`flex ${dimension} shrink-0 items-center justify-center rounded-full font-semibold text-ink ${color}`}
-      aria-hidden="true"
-    >
-      {initials}
-    </span>
+    <img
+      src={src}
+      alt={name || 'Avatar'}
+      onError={() => setBroken(true)}
+      className={`${dimension} shrink-0 rounded-full object-cover`}
+    />
   )
 }
 
@@ -40,6 +76,22 @@ export default function Navbar({ title }) {
   const { notifications, unreadCount, refresh } = useNotifications()
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [notifOpen, setNotifOpen] = useState(false)
+  // Signed URL for the user's real avatar (null = initials fallback)
+  const [avatarUrl, setAvatarUrl] = useState(null)
+  const storedPath = authProfile?.avatar_url ?? null
+  useEffect(() => {
+    if (!storedPath) {
+      Promise.resolve().then(() => setAvatarUrl(null))
+      return
+    }
+    let cancelled = false
+    getAvatarUrl(storedPath).then((url) => {
+      if (!cancelled && url) setAvatarUrl(url)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [storedPath])
 
   return (
     <header className="z-30 flex shrink-0 items-center gap-3 border-b border-primary-light/60 bg-white/90 px-4 py-3 backdrop-blur sm:px-6">
@@ -73,7 +125,7 @@ export default function Navbar({ title }) {
           aria-label="Your profile"
           className="flex items-center gap-2 rounded-full p-1 pr-2 transition hover:bg-periwinkle/50"
         >
-          <Avatar name={me.full_name} />
+          <Avatar name={me.full_name} url={avatarUrl} />
           <span className="hidden text-sm font-medium text-ink lg:inline">
             {me.full_name}
           </span>
