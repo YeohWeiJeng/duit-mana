@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Bell, Menu } from 'lucide-react'
-import { mockNotifications as notifications } from '../../data/mock'
 import { useAuth } from '../../contexts/AuthContext'
 import { MobileDrawer } from './Sidebar'
 import NotificationPanel from './NotificationPanel'
+import { useNotifications } from '../../hooks/useNotifications'
 import profile from '../../data/mock/profile.json'
 
 const AVATAR_COLORS = ['bg-primary-light', 'bg-accent/30', 'bg-teal', 'bg-periwinkle']
@@ -37,7 +37,7 @@ export default function Navbar({ title }) {
   const { profile: authProfile } = useAuth()
   // Fall back to the mock name until auth state resolves
   const me = authProfile ?? profile[0]
-  const unreadCount = notifications.filter((n) => !n.is_read).length
+  const { notifications, unreadCount, refresh } = useNotifications()
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [notifOpen, setNotifOpen] = useState(false)
 
@@ -81,7 +81,12 @@ export default function Navbar({ title }) {
       </div>
 
       <MobileDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />
-      <NotificationPanel open={notifOpen} onClose={() => setNotifOpen(false)} />
+      <NotificationPanel
+        open={notifOpen}
+        onClose={() => setNotifOpen(false)}
+        items={notifications}
+        onRefresh={refresh}
+      />
     </header>
   )
 }

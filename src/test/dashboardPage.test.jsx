@@ -53,7 +53,6 @@ import NotificationPanel from '../components/common/NotificationPanel'
 import Navbar from '../components/common/Navbar'
 import Dashboard from '../pages/dashboard/Dashboard'
 import { formatCurrency } from '../utils/formatCurrency'
-import { mockNotifications } from '../data/mock'
 
 function withProviders(ui, initialEntries = ['/']) {
   return (
@@ -75,34 +74,44 @@ beforeEach(() => {
 })
 
 describe('NotificationPanel', () => {
-  it('renders mock notifications with unread count', () => {
+  // Real Supabase notifications replace the mock list
+  const FAKE_NOTIFICATIONS = [
+    { id: 'n1', user_id: 'u', type: 'friend_request', ref_id: null, ref_link: '/friends', is_read: false, created_at: new Date().toISOString() },
+    { id: 'n2', user_id: 'u', type: 'post_like', ref_id: null, ref_link: '/community', is_read: false, created_at: new Date().toISOString() },
+    { id: 'n3', user_id: 'u', type: 'friend_request_accepted', ref_id: null, ref_link: '/friends', is_read: true, created_at: new Date().toISOString() },
+  ]
+
+  it('renders real notifications with unread count and humanized titles', () => {
     render(
       <MemoryRouter>
-        <NotificationPanel open />
+        <NotificationPanel open items={FAKE_NOTIFICATIONS} />
       </MemoryRouter>
     )
 
     expect(screen.getByRole('dialog', { name: 'Notifications' })).toBeInTheDocument()
-    const unread = mockNotifications.filter((n) => !n.is_read).length
-    expect(screen.getByText(`${unread} new`)).toBeInTheDocument()
-    expect(screen.getByText(/Siti Nurhaliza wants to be your friend/i)).toBeInTheDocument()
-    expect(screen.getByText(/Wei Jeng added/i)).toBeInTheDocument()
+    expect(screen.getByText('2 new')).toBeInTheDocument()
+    expect(screen.getByText('New friend request')).toBeInTheDocument()
+    expect(screen.getByText('Someone liked your post')).toBeInTheDocument()
+    expect(screen.getByText('Friend request accepted')).toBeInTheDocument()
   })
 
-  it('notification rows link to their module pages', () => {
+  it('shows the mark-all-read button when unread notifications exist', () => {
     render(
       <MemoryRouter>
-        <NotificationPanel open />
+        <NotificationPanel open items={FAKE_NOTIFICATIONS} />
       </MemoryRouter>
     )
-
-    const friendLink = screen.getByRole('link', { name: /Siti Nurhaliza wants to be your friend/i })
-    expect(friendLink).toHaveAttribute('href', '/friends')
-    // Group module removed — that notification type no longer renders
+    expect(
+      screen.getAllByRole('button', { name: /mark all read/i }).length
+    ).toBeGreaterThan(0)
   })
 
   it('renders nothing when closed', () => {
-    render(<NotificationPanel open={false} />)
+    render(
+      <MemoryRouter>
+        <NotificationPanel open={false} />
+      </MemoryRouter>
+    )
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
