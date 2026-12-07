@@ -14,6 +14,69 @@ The Android companion app for **[Duit Mana?](https://duit-mana.vercel.app/)** �
 
 Wallet reloads and GO+ cash-ins are automatically filtered out (they are not income). Non-TNG notifications are never read.
 
+## How auto-capture works
+
+The pipeline runs in a **background service isolate** — separate from the UI — so captures happen with the app closed, swiped away, or after a reboot:
+
+```
+Android notification posted
+  → NotificationListenerService (foreground service; survives app-kill)
+  → package filter       only com.tngdigital.ewallet events pass
+  → empty-text filter    Android "update" envelopes (no text) are dropped
+  → dedup                same app+text within 1s = one capture
+                         (re-posts and reboots never double-count)
+  → parser               title router → amount/counterparty/note
+                         (reload / GO+ / points → ignored: wallet-internal)
+  → SQLite draft queue   survives app-kill; synced flag per draft
+  → Supabase RPC push    insert_notification_capture
+  → read-back VERIFY     the row must exist in Supabase before the
+                         draft leaves the queue
+  → 30s retry loop       while drafts remain unsynced (app closed OK)
+```
+
+Key reliability detail: the stock notification-listener plugin **silently
+drops events when the app's Flutter engine is dead** — the vendored copy
+in `local_plugins/` fixes this with delivery reply-tracking, automatic
+rebuild of the service's own Flutter engine, and a redelivery queue
+(see "Patched plugin" below). That is why captures work even when the
+app was killed before the notification arrived.
+
+## Security model
+
+- **OTP codes can never leak through this app.** TNG sends TAC/OTP codes
+  via SMS/WhatsApp, not app notifications — and the app only ever reads
+  TNG eWallet notifications anyway. As defence in depth, the parser
+  additionally refuses any notification matching OTP/TAC/code patterns
+  (unless it carries a transaction amount), so sensitive codes are
+  dropped on-device before anything is stored or sent.
+- **Nothing sensitive leaves the phone.** Only parsed draft fields are
+  transmitted: direction, amount, counterparty, note, timestamp, dedup
+  key. Raw notification text is never stored or transmitted.
+- **Identity is never sent by the client.** Pushes go through a
+  SECURITY DEFINER database function (`insert_notification_capture`)
+  that stamps `user_id` from the server-side auth session — the APK
+  cannot record captures for anyone else, even with a modified client.
+- **Database access is locked down.** Row Level Security is owner-only;
+  there is no direct INSERT policy on the captures table (rows enter
+  exclusively through the RPC), and duplicate pushes are neutralised
+  server-side by a unique `(user_id, dedup_key)` index.
+- **User consent + transparency.** Notification access is granted
+  manually by the user in system settings (one tap, revocable any time),
+  and the running service shows a persistent "Capture active"
+  notification — Android's required disclosure for always-on services.
+- **Review-before-record.** Captures are drafts: nothing becomes a real
+  transaction until the user confirms it on the web. A wrong parse can
+  never silently corrupt the transaction history.
+
+## Scope: TNG eWallet only
+
+Auto-capture supports **TNG eWallet only** — other payment apps
+(Maybank, Grab, ShopeePay, banks) are filtered out at step one of the
+pipeline. This is a deliberate time-constraint decision for the project
+timeline, not a technical limit: the pipeline is app-agnostic, so
+supporting another app later means adding one parser template
+(notification title + text pattern) and one package entry.
+
 ## Project structure
 
 ```
