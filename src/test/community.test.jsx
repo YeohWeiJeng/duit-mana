@@ -24,6 +24,24 @@ vi.mock('../lib/supabaseClient', () => ({
         Promise.resolve({ data: [], error: null }).then(resolve)
       return builder
     }),
+    storage: {
+      from: vi.fn(() => ({
+        upload: vi.fn().mockResolvedValue({ data: {}, error: null }),
+        getPublicUrl: vi.fn(() => ({ data: { publicUrl: '' } })),
+        remove: vi.fn().mockResolvedValue({ data: [], error: null }),
+        createSignedUrl: vi.fn(async (path) => ({
+          data: { signedUrl: path ? `https://signed.example/${path}` : null },
+          error: null,
+        })),
+        createSignedUrls: vi.fn(async (paths = []) => ({
+          data: paths.map((path) => ({
+            path,
+            signedUrl: `https://signed.example/${path}`,
+          })),
+          error: null,
+        })),
+      })),
+    },
   },
 }))
 
@@ -46,6 +64,10 @@ vi.mock('../services/socialService', async (importOriginal) => {
     setPostPhotos: vi.fn().mockResolvedValue({ data: null, error: null }),
     uploadPostImage: vi.fn().mockResolvedValue({ data: null, error: null }),
     deletePostImage: vi.fn().mockResolvedValue({ data: null, error: null }),
+    getPostPhotoUrl: vi.fn(async (path) =>
+      path?.startsWith('post-images/') ? `https://signed.example/${path}` : null
+    ),
+    warmPostPhotoUrls: vi.fn().mockResolvedValue(new Map()),
     togglePostLike: vi.fn().mockResolvedValue({ data: true, error: null }),
     getPostComments: vi.fn().mockResolvedValue({ data: [], error: null }),
     addPostComment: vi.fn().mockResolvedValue({ data: null, error: null }),
