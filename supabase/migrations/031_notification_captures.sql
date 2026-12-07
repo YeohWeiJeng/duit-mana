@@ -58,8 +58,11 @@ create policy "Owner can decide own captures"
 
 -- ---------- RPC: APK pushes a parsed draft ----------
 -- user_id is stamped from the session (never sent by the client).
--- Returns the stored row; returns null when the dedup_key already
--- exists (idempotent retry — safe for the APK's offline sync queue).
+-- Returns a jsonb result object (clean decode on every client — a
+-- RETURNS TABLE null row makes PostgREST emit an empty response some
+-- clients fail to decode): {inserted: true|false, id: uuid|null}
+-- inserted=false means the dedup_key already existed (idempotent retry
+-- — safe for the APK's offline sync queue).
 create function public.insert_notification_capture (
   p_source text,
   p_direction text,
@@ -69,7 +72,7 @@ create function public.insert_notification_capture (
   p_captured_at timestamptz,
   p_dedup_key text
 )
-returns public.notification_captures
+returns jsonb
 language plpgsql
 security definer
 set search_path = ''
@@ -92,7 +95,10 @@ begin
   on conflict (user_id, dedup_key) do nothing
   returning * into v_row;
 
-  return v_row;  -- null when the dedup key existed (already captured)
+  return jsonb_build_object(
+    'inserted', v_row is not null,
+    'id', case when v_row is null then null else v_row.id end
+  );
 end;
 $$;
 
