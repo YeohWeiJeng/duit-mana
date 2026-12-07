@@ -7,7 +7,7 @@
  * data until their modules' backend phases.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import {
   ArrowRight,
   CalendarDays,
@@ -1480,10 +1480,8 @@ export default function Profile() {
     user,
     profile: userProfile,
     loading: authLoading,
-    logout,
     refreshProfile,
   } = useAuth()
-  const navigate = useNavigate()
   // Mobile FAB: same Add Transaction modal as Dashboard/Expenses.
   const fab = useFab()
   const [fabOpen, setFabOpen] = useState(false)
@@ -2102,20 +2100,6 @@ export default function Profile() {
             label="My posts pages"
           />
         </section>
-
-        {/* F. Logout (mobile — desktop has the sidebar) */}
-        <div className="flex justify-center md:hidden">
-          <Button
-            variant="danger"
-            size="lg"
-            onClick={async () => {
-              await logout()
-              navigate('/login')
-            }}
-          >
-            Log Out
-          </Button>
-        </div>
 
         {/* Edit name modal */}
         <Modal
