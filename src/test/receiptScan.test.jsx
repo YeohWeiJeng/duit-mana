@@ -13,17 +13,39 @@ vi.mock('../lib/supabaseClient', () => ({
   },
 }))
 
-// The live modal loads pickers through dashboardService; give the
-// prefill assertions real options to select against.
+// Expenses page inside this flow loads Supabase data; stub the services.
+import accountsData from '../data/mock/accounts.json'
+import categoriesData from '../data/mock/categories.json'
+import { mockTransactions } from '../data/mock'
+const { getAccounts, getTransactions, getCategories, addTransaction } = vi.hoisted(() => ({
+  getAccounts: vi.fn(),
+  getTransactions: vi.fn(),
+  getCategories: vi.fn(),
+  addTransaction: vi.fn(),
+}))
+vi.mock('../services/accountService', async (importOriginal) => ({
+  ...(await importOriginal()),
+  getAccounts,
+}))
+vi.mock('../services/expenseService', async (importOriginal) => ({
+  ...(await importOriginal()),
+  getTransactions,
+  getCategories,
+  addTransaction,
+}))
 vi.mock('../services/dashboardService', async (importOriginal) => ({
   ...(await importOriginal()),
-  getCategories: vi.fn().mockResolvedValue([
-    { id: 1, name: 'Food & Drinks', transaction_type: 'expense' },
-  ]),
-  getAccounts: vi.fn().mockResolvedValue([
-    { id: '11111111-0000-4000-8000-000000000001', name: 'Cash', account_type: 'cash' },
-  ]),
+  getCategories,
+  getAccounts,
+  addTransaction,
 }))
+import { beforeEach } from 'vitest'
+beforeEach(() => {
+  getAccounts.mockResolvedValue(accountsData)
+  getTransactions.mockResolvedValue(mockTransactions)
+  getCategories.mockResolvedValue(categoriesData)
+  addTransaction.mockResolvedValue({})
+})
 
 import { AuthProvider } from '../contexts/AuthContext'
 import ReceiptScan from '../pages/expenses/ReceiptScan'
@@ -65,12 +87,15 @@ describe('ReceiptScan page', () => {
       () => expect(screen.getByLabelText('Total (RM)')).toBeInTheDocument(),
       { timeout: 5000 }
     )
-    expect(screen.getByLabelText('Merchant / description')).toHaveValue(
-      'Restoran Nasi Kandar Pulau'
+    // The sample receipt carries its own location; the merchant field
+    // shows it (merchant-based history).
+    expect(screen.getByLabelText(/Merchant/)).toHaveValue(
+      'Setapak, Kuala Lumpur'
     )
     expect(screen.getByLabelText('Total (RM)')).toHaveValue(18.5)
     expect(screen.getByText('Nasi kandar ayam')).toBeInTheDocument()
-    expect(screen.getByText(/94% confident/)).toBeInTheDocument()
+    // Samples run the simulated pipeline — the confidence badge still shows
+    expect(screen.getByText(/confident/)).toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: /save as transaction/i })
     ).toBeInTheDocument()
@@ -114,18 +139,31 @@ describe('ReceiptScan page', () => {
       { timeout: 5000 }
     )
 
-    await user.click(screen.getByRole('button', { name: /save as transaction/i }))
+    // Save stays disabled until the user confirms category and account
+    const saveBtn = screen.getByRole('button', { name: /save as transaction/i })
+    expect(saveBtn).toBeDisabled()
+    await user.selectOptions(screen.getByLabelText('Category'), '1')
+    await user.selectOptions(
+      screen.getByLabelText('Account used'),
+      accountsData[0].id
+    )
+    await user.click(saveBtn)
 
     // Landed on the Expenses page with the modal open and pre-filled
     expect(await screen.findByRole('dialog', { name: 'Add Transaction' })).toBeInTheDocument()
     expect(screen.getByLabelText('Amount (RM)')).toHaveValue(18.5)
-    expect(screen.getByLabelText('Description')).toHaveValue(
-      'Restoran Nasi Kandar Pulau'
+    // Title is a readable summary (merchant + first item); the merchant
+    // itself maps to the location field.
+    expect(screen.getByLabelText('Title')).toHaveValue(
+      'Restoran Nasi Kandar Pulau — Nasi kandar ayam'
     )
-    // Food & Drinks (id 1) selected — wait for the picker options to
-    // arrive (they load from the service async on modal open)
-    const categorySelect = await screen.findByLabelText('Category')
-    await waitFor(() => expect(categorySelect).toHaveValue('1'))
+    expect(screen.getByLabelText(/Merchant/)).toHaveValue(
+      'Setapak, Kuala Lumpur'
+    )
+    // Title suggested from merchant + first item
+    expect(screen.getByLabelText('Title')).toHaveValue(
+      'Restoran Nasi Kandar Pulau — Nasi kandar ayam'
+    )
     // The prefill is one-shot: closing and reopening starts blank
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()

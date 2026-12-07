@@ -42,20 +42,6 @@ vi.mock('../services/analyticsService', () => ({
     tx(400, 'expense', 20, 'Transport', 'Cash'),
   ]),
   getAccountsWithBalances: vi.fn(async () => []),
-  getMyGroupBalances: vi.fn(async () => [
-    {
-      member_id: 'm1', group_id: 'g1', group_name: 'FYP Group 4',
-      group_status: 'active', net_balance: '-26.50',
-    },
-    {
-      member_id: 'm2', group_id: 'g2', group_name: 'Dinner Club',
-      group_status: 'active', net_balance: '10.00',
-    },
-    {
-      member_id: 'm3', group_id: 'g3', group_name: 'Old Trip',
-      group_status: 'closed', net_balance: '-99.00', // excluded: closed
-    },
-  ]),
 }))
 
 import { AuthProvider } from '../contexts/AuthContext'
@@ -81,7 +67,6 @@ describe('Analytics page', () => {
     expect(screen.getByText('Spending by Category')).toBeInTheDocument()
     expect(screen.getByText('Monthly Trend (6 months)')).toBeInTheDocument()
     expect(screen.getByText('Spending by Account')).toBeInTheDocument()
-    expect(screen.getByText('Group Debts')).toBeInTheDocument()
 
     expect(screen.getByLabelText('Select year')).toBeInTheDocument()
     expect(screen.getByLabelText('Trend end month')).toBeInTheDocument()
@@ -128,28 +113,10 @@ describe('Analytics page', () => {
     ).toBeInTheDocument()
   })
 
-  it('splits group debts by sign and excludes closed groups', async () => {
-    const user = userEvent.setup()
-    render(withProviders(<Analytics />))
-    await screen.findAllByText(new RegExp(`the whole of ${THIS_YEAR}`))
 
-    expect(screen.getByText('RM 26.50')).toBeInTheDocument() // you owe
-    expect(screen.getByText('RM 10.00')).toBeInTheDocument() // owed to you
-
-    // Expand only "You owe" — active group only; closed group hidden
-    await user.click(screen.getByRole('button', { name: /toggle owed by you/i }))
-    expect(screen.getByText('FYP Group 4')).toBeInTheDocument()
-    expect(screen.queryByText('Old Trip')).not.toBeInTheDocument()
-
-    // Expand "Owed to you" separately
-    await user.click(screen.getByRole('button', { name: /toggle owed to you/i }))
-    expect(screen.getByText('Dinner Club')).toBeInTheDocument()
-  })
-
-  it('shows empty zero states when the user has no transactions or groups', async () => {
-    const { getTransactions, getMyGroupBalances } = await import('../services/analyticsService')
+  it('shows empty zero states when the user has no transactions', async () => {
+    const { getTransactions } = await import('../services/analyticsService')
     getTransactions.mockResolvedValueOnce([])
-    getMyGroupBalances.mockResolvedValueOnce([])
 
     render(withProviders(<Analytics />))
 
@@ -157,7 +124,6 @@ describe('Analytics page', () => {
     expect(
       await screen.findAllByText(new RegExp(`the whole of ${THIS_YEAR}`))
     ).not.toHaveLength(0)
-    expect(screen.getAllByText('RM 0.00').length).toBeGreaterThanOrEqual(2) // debts zero
   })
 
   it('treats the picked month as the LAST of the six trend months', async () => {

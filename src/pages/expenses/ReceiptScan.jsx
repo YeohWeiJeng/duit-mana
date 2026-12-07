@@ -1,16 +1,20 @@
 /**
- * Receipt Scan page — the "smart" way to add an expense. UI-only demo:
- * uploading an image (or picking a sample) plays a short simulated
- * scanning animation, then shows an editable extraction that was
- * hardcoded in mock data. "Save as Transaction" hands the extracted
- * values to the Expenses page's AddTransactionModal via router state.
- * The backend phase will swap the fake extraction for a real OCR call.
+ * Receipt Scan page — the "smart" way to add an expense. Uploads run
+ * REAL OCR in the browser via Tesseract.js (no server, no API key);
+ * sample receipts simulate a canned extraction so the flow is demoable
+ * without a photo. Every extracted field is an editable suggestion; the
+ * user confirms account/category (receipts rarely state them) before
+ * "Save as Transaction" hands the values to the Expenses page's
+ * AddTransactionModal via router state (including the receipt file).
  */
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { CheckCircle2, FileImage, ScanLine, Sparkles } from 'lucide-react'
+import { CheckCircle2, FileImage, ScanLine, Sparkles, Loader2 } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
 import Button from '../../components/common/Button'
+import { getAccounts } from '../../services/accountService'
+import { getCategories } from '../../services/expenseService'
+import { extractReceipt } from '../../services/receiptOcr'
 import sampleReceipts from '../../data/mock/sampleReceipts.json'
 
 const STEPS = ['Reading image', 'Detecting items', 'Extracting total']
@@ -25,34 +29,66 @@ function toPrefill(extraction) {
     amount: extraction.total,
     category_id: String(extraction.category_id),
     account_id: extraction.account_id,
-    description: extraction.merchant,
+    // The receipt's merchant line maps to the merchant field for
+    // merchant-based spending history.
+    title: extraction.title ?? extraction.merchant ?? '',
+    description: '',
     date: extraction.date,
-    location: extraction.location,
+    merchant: extraction.merchant ?? '',
+    items: extraction.items ?? [],
+    receiptFile: extraction.receiptFile ?? null,
   }
+}
+
+function nowLocal() {
+  const d = new Date()
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset())
+  return d.toISOString().slice(0, 16)
 }
 
 export default function ReceiptScan() {
   const navigate = useNavigate()
   const [fileName, setFileName] = useState(null)
   const [previewUrl, setPreviewUrl] = useState(null)
-  const [phase, setPhase] = useState('idle') // idle | scanning | done
+  const [phase, setPhase] = useState('idle') // idle | scanning | done | error
   const [step, setStep] = useState(0)
+  const [ocrProgress, setOcrProgress] = useState(0)
+  const [error, setError] = useState('')
   const [extraction, setExtraction] = useState(null)
+  const [accounts, setAccounts] = useState([])
+  const [categories, setCategories] = useState([])
+  const [imageFile, setImageFile] = useState(null)
   const timersRef = useRef([])
 
   // Clean up any pending scan timers if the user leaves mid-scan.
   useEffect(() => () => timersRef.current.forEach(clearTimeout), [])
 
-  function runSimulation(name, url, receipt) {
+  // Load account/category pickers
+  useEffect(() => {
+    getAccounts()
+      .then(setAccounts)
+      .catch(() => setAccounts([]))
+    getCategories()
+      .then((rows) =>
+        setCategories(rows.filter((c) => c.transaction_type === 'expense'))
+      )
+      .catch(() => setCategories([]))
+  }, [])
+
+  function simulate(name, receipt) {
+    // Sample receipts skip OCR (no real image) and use canned data.
     timersRef.current.forEach(clearTimeout)
     timersRef.current = []
-
     setFileName(name)
-    setPreviewUrl(url)
+    setPreviewUrl(null)
+    setImageFile(null)
     setPhase('scanning')
     setStep(0)
 
-    // Walk through the three fake steps, then reveal the extraction.
+    const date = new Date()
+    date.setDate(date.getDate() - (receipt._days_ago ?? 0))
+    date.setHours(receipt._hour ?? 12, receipt._minute ?? 0, 0, 0)
+
     const stepDuration = 900
     STEPS.forEach((_, i) => {
       timersRef.current.push(
@@ -61,45 +97,76 @@ export default function ReceiptScan() {
     })
     timersRef.current.push(
       setTimeout(() => {
-        setExtraction(receipt)
+        const firstItem = receipt.items?.[0]?.name
+        setExtraction({
+          merchant: receipt.location || receipt.merchant,
+          title: firstItem
+            ? `${receipt.merchant} — ${firstItem}`
+            : receipt.merchant,
+          total: receipt.total,
+          date: date.toISOString().slice(0, 16),
+          items: receipt.items ?? [],
+          category_id: '',
+          account_id: '',
+          receiptFile: null,
+        })
         setPhase('done')
       }, stepDuration * STEPS.length + 400)
     )
   }
 
-  function pickSample(receipt) {
-    const date = new Date()
-    date.setDate(date.getDate() - (receipt._days_ago ?? 0))
-    date.setHours(receipt._hour ?? 12, receipt._minute ?? 0, 0, 0)
-    runSimulation(
-      `${receipt.id}.jpg`,
-      null,
-      {
-        ...receipt,
-        date: date.toISOString().slice(0, 16),
-        items: receipt.items,
+  async function runOcr(file) {
+    timersRef.current.forEach(clearTimeout)
+    timersRef.current = []
+    setFileName(file.name)
+    setImageFile(file)
+    setPreviewUrl(URL.createObjectURL(file))
+    setPhase('scanning')
+    setStep(0)
+    setError('')
+    setOcrProgress(0)
+
+    try {
+      // Real browser OCR. The three UI steps track coarse phases while
+      // the progress bar mirrors Tesseract's actual recognition progress.
+      const result = await extractReceipt(file, (p) => setOcrProgress(p))
+      setOcrProgress(1)
+      setStep(STEPS.length)
+
+      if (!result.total && !result.merchant) {
+        setError(
+          'Could not read this receipt clearly. Try a sharper, well-lit photo or fill the details in manually below.'
+        )
       }
-    )
+      const firstItem = result.items?.[0]?.name
+      setExtraction({
+        merchant: result.merchant ?? '',
+        title: result.merchant
+          ? firstItem
+            ? `${result.merchant} — ${firstItem}`
+            : result.merchant
+          : '',
+        total: result.total ?? '',
+        date: result.date ?? nowLocal(),
+        merchant: result.merchant ?? '',
+        items: result.items ?? [],
+        suggestedCategory: result.suggestedCategory,
+        confidence: result.confidence,
+        category_id: '',
+        account_id: '',
+        receiptFile: file,
+      })
+      setPhase('done')
+    } catch (err) {
+      setError(err.message ?? 'Receipt scanning failed. Please add the transaction manually.')
+      setPhase('error')
+    }
   }
 
   function handleUpload(e) {
     const file = e.target.files?.[0]
     if (!file) return
-    // Any uploaded image gets the first sample's extraction — a real
-    // backend phase would send the image to an OCR service instead.
-    const receipt = sampleReceipts[0]
-    const date = new Date()
-    date.setDate(date.getDate() - (receipt._days_ago ?? 0))
-    date.setHours(receipt._hour ?? 12, receipt._minute ?? 0, 0, 0)
-    runSimulation(
-      file.name,
-      URL.createObjectURL(file),
-      {
-        ...receipt,
-        date: date.toISOString().slice(0, 16),
-        items: receipt.items,
-      }
-    )
+    runOcr(file)
   }
 
   function reset() {
@@ -107,9 +174,12 @@ export default function ReceiptScan() {
     timersRef.current = []
     setFileName(null)
     setPreviewUrl(null)
+    setImageFile(null)
     setPhase('idle')
     setStep(0)
+    setOcrProgress(0)
     setExtraction(null)
+    setError('')
   }
 
   function saveAsTransaction() {
@@ -141,7 +211,7 @@ export default function ReceiptScan() {
                 Tap to upload a receipt
               </span>
               <span className="text-xs text-ink/50">
-                JPG or PNG — processing happens on your device in this demo
+                JPG or PNG — scanned privately on your device
               </span>
               <input
                 id="receipt-upload"
@@ -165,7 +235,7 @@ export default function ReceiptScan() {
                   <button
                     key={receipt.id}
                     type="button"
-                    onClick={() => pickSample(receipt)}
+                    onClick={() => simulate(`${receipt.id}.jpg`, receipt)}
                     className="rounded-2xl border border-primary-light/60 bg-white px-4 py-3 text-left transition hover:border-primary hover:bg-primary-light/20"
                   >
                     <p className="text-sm font-medium text-ink">
@@ -210,7 +280,7 @@ export default function ReceiptScan() {
               </div>
             )}
 
-            {/* Progress steps */}
+            {/* Progress steps + real OCR progress */}
             <ul className="mt-4 space-y-2" aria-label="Scanning progress">
               {STEPS.map((label, i) => {
                 const state =
@@ -251,7 +321,37 @@ export default function ReceiptScan() {
                 )
               })}
             </ul>
+
+            {phase === 'scanning' && imageFile && (
+              <div className="mt-3">
+                <div
+                  role="progressbar"
+                  aria-valuenow={Math.round(ocrProgress * 100)}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-label="OCR progress"
+                  className="h-1.5 w-full overflow-hidden rounded-full bg-primary-light/40"
+                >
+                  <div
+                    className="h-full rounded-full bg-accent transition-all"
+                    style={{ width: `${Math.round(ocrProgress * 100)}%` }}
+                  />
+                </div>
+                <p className="mt-1 text-xs text-ink/50">
+                  Reading text on your device… {Math.round(ocrProgress * 100)}%
+                </p>
+              </div>
+            )}
           </section>
+        )}
+
+        {error && (
+          <div
+            role="alert"
+            className="rounded-2xl border border-expense/30 bg-expense/10 px-4 py-3 text-sm text-expense"
+          >
+            {error}
+          </div>
         )}
 
         {/* Editable extraction */}
@@ -269,7 +369,7 @@ export default function ReceiptScan() {
                 Extracted details
               </h2>
               <span className="rounded-full bg-teal/40 px-2.5 py-1 text-xs font-semibold text-ink/70">
-                {extraction.confidence}% confident
+                {extraction.confidence ?? 80}% confident
               </span>
             </div>
             <p className="mt-1 text-xs text-ink/50">
@@ -287,20 +387,23 @@ export default function ReceiptScan() {
             >
               <div>
                 <label
-                  htmlFor="ex-merchant"
+                  htmlFor="ex-title"
                   className="mb-1 block text-sm font-medium text-ink/80"
                 >
-                  Merchant / description
+                  Title
                 </label>
                 <input
-                  id="ex-merchant"
+                  id="ex-title"
                   type="text"
-                  value={extraction.merchant}
+                  value={extraction.title ?? ''}
                   onChange={(e) =>
-                    setExtraction({ ...extraction, merchant: e.target.value })
+                    setExtraction({ ...extraction, title: e.target.value })
                   }
                   className={inputClass}
                 />
+                <p className="mt-1 text-xs text-ink/50">
+                  Suggested from the merchant and first item — edit freely.
+                </p>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -342,41 +445,109 @@ export default function ReceiptScan() {
                 </div>
               </div>
 
+              {/* Category — pre-suggested from keywords; receipts don't
+                  state categories, so the user confirms */}
               <div>
                 <label
-                  htmlFor="ex-location"
+                  htmlFor="ex-category"
                   className="mb-1 block text-sm font-medium text-ink/80"
                 >
-                  Location
+                  Category{' '}
+                  {extraction.suggestedCategory && (
+                    <span className="text-xs font-normal text-ink/50">
+                      (suggested: {extraction.suggestedCategory})
+                    </span>
+                  )}
+                </label>
+                <select
+                  id="ex-category"
+                  value={extraction.category_id}
+                  onChange={(e) =>
+                    setExtraction({ ...extraction, category_id: e.target.value })
+                  }
+                  className={inputClass}
+                >
+                  <option value="">Choose a category</option>
+                  {categories
+                    .slice()
+                    .sort((a, b) =>
+                      a.name === extraction.suggestedCategory
+                        ? -1
+                        : b.name === extraction.suggestedCategory
+                          ? 1
+                          : 0
+                    )
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              {/* Account — never on a receipt; the user picks the wallet */}
+              <div>
+                <label
+                  htmlFor="ex-account"
+                  className="mb-1 block text-sm font-medium text-ink/80"
+                >
+                  Account used
+                </label>
+                <select
+                  id="ex-account"
+                  value={extraction.account_id}
+                  onChange={(e) =>
+                    setExtraction({ ...extraction, account_id: e.target.value })
+                  }
+                  className={inputClass}
+                >
+                  <option value="">Choose an account</option>
+                  {accounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="ex-merchant-edit"
+                  className="mb-1 block text-sm font-medium text-ink/80"
+                >
+                  Merchant
                 </label>
                 <input
-                  id="ex-location"
+                  id="ex-merchant-edit"
                   type="text"
-                  value={extraction.location}
+                  value={extraction.merchant}
                   onChange={(e) =>
-                    setExtraction({ ...extraction, location: e.target.value })
+                    setExtraction({ ...extraction, merchant: e.target.value })
                   }
+                  placeholder="e.g. Restoran Nasi Kandar Pulau"
                   className={inputClass}
                 />
               </div>
 
               {/* Line items the scanner found */}
-              <div>
-                <p className="mb-1 text-sm font-medium text-ink/80">Items</p>
-                <ul className="divide-y divide-primary-light/40 rounded-2xl border border-primary-light/60">
-                  {extraction.items.map((item) => (
-                    <li
-                      key={item.name}
-                      className="flex items-center justify-between px-4 py-2 text-sm"
-                    >
-                      <span className="text-ink">{item.name}</span>
-                      <span className="font-medium text-ink/70">
-                        RM {item.price}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
+              {extraction.items?.length > 0 && (
+                <div>
+                  <p className="mb-1 text-sm font-medium text-ink/80">Items</p>
+                  <ul className="divide-y divide-primary-light/40 rounded-2xl border border-primary-light/60">
+                    {extraction.items.map((item, i) => (
+                      <li
+                        key={`${item.name}-${i}`}
+                        className="flex items-center justify-between px-4 py-2 text-sm"
+                      >
+                        <span className="text-ink">{item.name}</span>
+                        <span className="font-medium text-ink/70">
+                          RM {Number(item.price).toFixed(2)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
               <div className="flex gap-2 pt-1">
                 <Button
@@ -387,10 +558,19 @@ export default function ReceiptScan() {
                 >
                   Scan Another
                 </Button>
-                <Button type="submit" className="flex-1">
+                <Button
+                  type="submit"
+                  className="flex-1"
+                  disabled={!extraction.total || !extraction.category_id || !extraction.account_id}
+                >
                   Save as Transaction
                 </Button>
               </div>
+              {(!extraction.total || !extraction.category_id || !extraction.account_id) && (
+                <p className="text-xs text-ink/50">
+                  Fill in the total, category and account to save.
+                </p>
+              )}
             </form>
           </section>
         )}

@@ -1,20 +1,27 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { Plus, ScanLine, Search, ArrowDownUp } from 'lucide-react'
+import {
+  Plus,
+  ScanLine,
+  Search,
+  ArrowDownUp,
+  ChevronDown,
+  Pencil,
+  Trash2,
+} from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
 import AddTransactionModal from '../../components/common/AddTransactionModal'
+import ConfirmDialog from '../../components/common/ConfirmDialog'
 import Button from '../../components/common/Button'
 import { useFab } from '../../components/common/FabContext'
 import Dropdown from '../../components/common/Dropdown'
-import accounts from '../../data/mock/accounts.json'
-import categories from '../../data/mock/categories.json'
-import { mockTransactions as transactions } from '../../data/mock'
+import { getTransactions, voidTransaction } from '../../services/expenseService'
 import { formatCurrency } from '../../utils/formatCurrency'
 
 const PERIODS = [
+  { value: 'all', label: 'All Time' },
   { value: 'this-month', label: 'This Month' },
   { value: 'last-month', label: 'Last Month' },
-  { value: 'all', label: 'All Time' },
 ]
 
 const SORTS = [
@@ -46,43 +53,105 @@ function dateLabel(iso) {
   })
 }
 
-function TransactionRow({ tx }) {
-  const category = categories.find((c) => c.id === tx.category_id)
+function TransactionRow({ tx, onEdit, onDelete }) {
+  const [expanded, setExpanded] = useState(false)
   const isIncome = tx.transaction_type === 'income'
   const isTransfer = tx.transaction_type === 'transfer'
   const time = new Date(tx.transaction_date).toLocaleTimeString([], {
     hour: 'numeric',
     minute: '2-digit',
   })
+  const items = Array.isArray(tx.items) ? tx.items : []
 
   const subline = isTransfer
-    ? `Transfer · ${accounts.find((a) => a.id === tx.from_account_id)?.name} → ${
-        accounts.find((a) => a.id === tx.to_account_id)?.name
-      }`
-    : `${category?.name ?? 'Uncategorised'} · ${
-        accounts.find((a) => a.id === tx.account_id)?.name ?? '—'
-      }${tx.location ? ` · ${tx.location}` : ''}`
+    ? `Transfer · ${tx.account?.name ?? '—'} → ${tx.to_account?.name ?? '—'}`
+    : `${tx.categories?.name ?? 'Uncategorised'} · ${
+        tx.account?.name ?? '—'
+      }${tx.merchant ? ` · ${tx.merchant}` : ''}`
 
   return (
-    <li className="flex items-center gap-3 px-4 py-3 transition hover:bg-primary-light/15">
+    <li className="group px-4 py-3 transition hover:bg-primary-light/15">
+      <div className="flex items-center gap-3">
       <span
         className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${
-          isIncome ? 'bg-teal text-income' : isTransfer ? 'bg-periwinkle text-primary' : 'bg-primary-light text-ink'
+          isIncome
+            ? 'bg-teal text-income'
+            : isTransfer
+              ? 'bg-periwinkle text-primary'
+              : 'bg-primary-light text-ink'
         }`}
       >
-        {(category?.name ?? 'Transfer').slice(0, 2).toUpperCase()}
+        {(isTransfer ? 'Transfer' : tx.categories?.name ?? '—').slice(0, 2).toUpperCase()}
       </span>
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium text-ink">{tx.description}</p>
+        <p className="truncate text-sm font-medium text-ink">{tx.title}</p>
+        {tx.description && (
+          <p className="truncate text-xs italic text-ink/50">{tx.description}</p>
+        )}
         <p className="truncate text-xs text-ink/50">{subline}</p>
       </div>
       <div className="text-right">
-        <p className={`text-sm font-semibold ${isIncome ? 'text-income' : isTransfer ? 'text-primary' : 'text-expense'}`}>
+        <p
+          className={`text-sm font-semibold ${
+            isIncome ? 'text-income' : isTransfer ? 'text-primary' : 'text-expense'
+          }`}
+        >
           {isIncome ? '+' : isTransfer ? '' : '−'}
           {formatCurrency(Number(tx.amount))}
         </p>
         <p className="text-xs text-ink/40">{time}</p>
       </div>
+      <div className="flex shrink-0 gap-1 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
+        {items.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+            aria-label={`${expanded ? 'Hide' : 'Show'} items for ${tx.title}`}
+            className="rounded-lg p-1.5 text-ink/40 hover:bg-primary-light/40 hover:text-ink"
+          >
+            <ChevronDown
+              size={15}
+              className={`transition-transform ${expanded ? 'rotate-180' : ''}`}
+            />
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => onEdit(tx)}
+          aria-label={`Edit ${tx.title}`}
+          className="rounded-lg p-1.5 text-ink/40 hover:bg-primary-light/40 hover:text-ink"
+        >
+          <Pencil size={15} />
+        </button>
+        <button
+          type="button"
+          onClick={() => onDelete(tx)}
+          aria-label={`Delete ${tx.title}`}
+          className="rounded-lg p-1.5 text-ink/40 hover:bg-expense/10 hover:text-expense"
+        >
+          <Trash2 size={15} />
+        </button>
+      </div>
+      </div>
+      {expanded && items.length > 0 && (
+        <ul
+          aria-label={`Items in ${tx.title}`}
+          className="mt-2 ml-13 divide-y divide-primary-light/40 rounded-xl border border-primary-light/60 bg-white"
+        >
+          {items.map((item, i) => (
+            <li
+              key={`${item.name}-${i}`}
+              className="flex items-center justify-between px-3 py-1.5 text-xs"
+            >
+              <span className="text-ink">{item.name}</span>
+              <span className="font-medium text-ink/60">
+                {formatCurrency(Number(item.price))}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
     </li>
   )
 }
@@ -99,13 +168,16 @@ function endOfDay(dateStr) {
 }
 
 export default function Expenses() {
+  const [transactions, setTransactions] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [filter, setFilter] = useState('all')
   const [search, setSearch] = useState('')
   const [modalOpenState, setModalOpen] = useState(false)
+  const [editingTx, setEditingTx] = useState(null)
+  const [deletingTx, setDeletingTx] = useState(null)
   const [sort, setSort] = useState('newest')
-  // Period filter: this month (default) / last month / all time / custom
-  // date range. A complete custom range wins over the chips.
-  const [period, setPeriod] = useState('this-month')
+  const [period, setPeriod] = useState('all')
   const [rangeStart, setRangeStart] = useState('')
   const [rangeEnd, setRangeEnd] = useState('')
   const rangeActive = rangeStart !== '' && rangeEnd !== ''
@@ -113,33 +185,64 @@ export default function Expenses() {
   const location = useLocation()
   const navigate = useNavigate()
 
-  // The receipt scan flow navigates here with { state: { prefill } } so the
-  // Add Transaction modal opens pre-filled with the extracted receipt
-  // details. Closing it clears the router state so the next manual
-  // "Add Transaction" starts fresh.
   const prefill = location.state?.prefill
   const modalOpen = modalOpenState || !!prefill
   function closeModal() {
     setModalOpen(false)
+    setEditingTx(null)
     if (prefill) navigate('.', { replace: true, state: null })
   }
 
-  // Register the real Add Transaction modal as this page's mobile FAB
-  // action; clear it when leaving the page so other pages fall back to
-  // their placeholder.
+  const load = useCallback(async () => {
+    setLoading(true)
+    setLoadError('')
+    try {
+      setTransactions(await getTransactions())
+    } catch (err) {
+      setLoadError(err.message ?? 'Could not load transactions.')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
   useEffect(() => {
-    fab?.setAction({
-      label: 'Add Transaction',
-      content: (
-        <AddTransactionModal
-          onClose={closeModal}
-          initial={prefill}
-        />
-      ),
-    })
+    load()
+  }, [load])
+
+  // Register the Add Transaction modal as this page's mobile FAB action
+  useEffect(() => {
+    if (!editingTx) {
+      fab?.setAction({
+        label: 'Add Transaction',
+        content: (
+          <AddTransactionModal
+            onClose={closeModal}
+            initial={prefill}
+            onSaved={load}
+          />
+        ),
+      })
+    }
     return () => fab?.setAction(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prefill])
+  }, [prefill, editingTx, load])
+
+  function openEdit(tx) {
+    fab?.setAction(null)
+    setEditingTx(tx)
+  }
+
+  async function confirmDelete() {
+    if (!deletingTx) return
+    try {
+      await voidTransaction(deletingTx.id)
+      setDeletingTx(null)
+      load()
+    } catch (err) {
+      setLoadError(err.message ?? 'Could not delete the transaction.')
+      setDeletingTx(null)
+    }
+  }
 
   const periodFiltered = useMemo(() => {
     if (rangeActive) {
@@ -159,7 +262,7 @@ export default function Expenses() {
       const d = new Date(t.transaction_date)
       return d >= from && d < to
     })
-  }, [period, rangeStart, rangeEnd, rangeActive])
+  }, [transactions, period, rangeStart, rangeEnd, rangeActive])
 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase()
@@ -168,11 +271,10 @@ export default function Expenses() {
       .filter(
         (t) =>
           !query ||
-          t.description.toLowerCase().includes(query) ||
-          (t.location ?? '').toLowerCase().includes(query)
+          (t.title ?? '').toLowerCase().includes(query) ||
+          (t.description ?? '').toLowerCase().includes(query) ||
+          (t.merchant ?? '').toLowerCase().includes(query)
       )
-    // Amount sorts produce a flat ordered list; date sorts keep
-    // newest-first for the day-grouped rendering below.
     if (sort === 'highest' || sort === 'lowest') {
       return [...result].sort((a, b) =>
         sort === 'highest'
@@ -185,8 +287,6 @@ export default function Expenses() {
     )
   }, [periodFiltered, filter, search, sort])
 
-  // Group into day buckets for date headers — only for date sorts;
-  // amount sorts render a flat ordered list.
   const groups = useMemo(() => {
     if (sort === 'highest' || sort === 'lowest') return null
     const byDay = new Map()
@@ -197,6 +297,8 @@ export default function Expenses() {
     }
     return [...byDay.entries()]
   }, [filtered, sort])
+
+  const rowProps = { onEdit: openEdit, onDelete: setDeletingTx }
 
   return (
     <MainLayout title="Expenses">
@@ -212,7 +314,7 @@ export default function Expenses() {
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search description or location"
+              placeholder="Search title, comment or merchant"
               aria-label="Search transactions"
               className="w-full rounded-full border border-primary-light/80 bg-white py-2 pl-9 pr-4 text-sm text-ink placeholder-ink/40 outline-none transition focus:border-primary"
             />
@@ -265,7 +367,7 @@ export default function Expenses() {
                   setRangeStart('')
                   setRangeEnd('')
                 }}
-                className={`rounded-full px-3 py-1 text-sm font-medium transition ${
+                className={`whitespace-nowrap rounded-full px-3 py-1 text-sm font-medium transition ${
                   !rangeActive && period === p.value
                     ? 'bg-primary text-white'
                     : 'text-ink/60 hover:text-ink'
@@ -276,9 +378,6 @@ export default function Expenses() {
             ))}
           </div>
 
-          {/* Custom date range — wins over the chips when complete.
-              Mobile: "Custom range" label, then From row, then To row.
-              Desktop: inline. */}
           <div className="flex flex-col gap-2 text-sm lg:flex-row lg:items-center lg:gap-2">
             <span className="text-xs font-medium text-ink/50 lg:hidden">
               Custom range
@@ -321,6 +420,7 @@ export default function Expenses() {
               value={sort}
               onChange={setSort}
               minWidth="10rem"
+              buttonWidth="11rem"
               align="right"
             />
           </div>
@@ -354,8 +454,23 @@ export default function Expenses() {
           </span>
         </div>
 
-        {/* Transaction list: day-grouped (date sorts) or flat (amount sorts) */}
-        {filtered.length === 0 ? (
+        {loadError && (
+          <div
+            role="alert"
+            className="rounded-2xl border border-expense/30 bg-expense/10 px-4 py-3 text-sm text-expense"
+          >
+            {loadError}{' '}
+            <button onClick={load} className="font-semibold underline">
+              Retry
+            </button>
+          </div>
+        )}
+
+        {loading ? (
+          <div className="rounded-card border border-primary-light/60 bg-white p-10 text-center text-sm text-ink/50">
+            Loading transactions…
+          </div>
+        ) : filtered.length === 0 ? (
           <div className="rounded-card border border-primary-light/60 bg-white p-10 text-center">
             <p className="text-sm font-medium text-ink">No transactions found</p>
             <p className="mt-1 text-sm text-ink/50">
@@ -369,7 +484,7 @@ export default function Expenses() {
           >
             <ul aria-label="Transactions" className="divide-y divide-primary-light/40">
               {filtered.map((tx) => (
-                <TransactionRow key={tx.id} tx={tx} />
+                <TransactionRow key={tx.id} tx={tx} {...rowProps} />
               ))}
             </ul>
           </section>
@@ -385,7 +500,7 @@ export default function Expenses() {
               </h2>
               <ul className="divide-y divide-primary-light/40">
                 {dayTransactions.map((tx) => (
-                  <TransactionRow key={tx.id} tx={tx} />
+                  <TransactionRow key={tx.id} tx={tx} {...rowProps} />
                 ))}
               </ul>
             </section>
@@ -393,9 +508,20 @@ export default function Expenses() {
         )}
 
         <AddTransactionModal
-          open={modalOpen}
+          open={modalOpen || !!editingTx}
           onClose={closeModal}
           initial={prefill}
+          transaction={editingTx}
+          onSaved={load}
+        />
+
+        <ConfirmDialog
+          open={!!deletingTx}
+          title="Delete transaction?"
+          message={`"${deletingTx?.title ?? ''}" will be removed from your history. This cannot be undone.`}
+          confirmLabel="Delete"
+          onClose={() => setDeletingTx(null)}
+          onConfirm={confirmDelete}
         />
       </div>
     </MainLayout>

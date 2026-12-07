@@ -1,5 +1,5 @@
-import { describe, it, expect, vi } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { render, screen, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 
@@ -10,25 +10,66 @@ vi.mock('../lib/supabaseClient', () => ({
       onAuthStateChange: vi.fn(() => ({ data: { subscription: { unsubscribe: vi.fn() } } })),
       signOut: vi.fn(),
     },
+    from: vi.fn(() => {
+      const builder = {}
+      const promise = Promise.resolve({ data: [], error: null })
+      for (const m of ['select', 'eq', 'order', 'insert', 'update', 'delete']) {
+        builder[m] = vi.fn(() => builder)
+      }
+      builder.then = promise.then.bind(promise)
+      return builder
+    }),
   },
 }))
 
-// The live modal loads pickers through dashboardService; mock the async
-// fetchers/writers with stable fixtures but keep the real validation
-// logic (writes would hit supabase.auth, absent from the mock client).
+// Mock the data layer, not the components: these tests verify UI behavior
+// (filters, sorting, grouping, validation, submit flow) against a fixed
+// dataset that mirrors what Supabase returns.
+import accountsData from '../data/mock/accounts.json'
+import categoriesData from '../data/mock/categories.json'
+import { mockTransactions } from '../data/mock'
+
+const { getTransactions, voidTransaction, getCategories, addTransaction } =
+  vi.hoisted(() => ({
+    getTransactions: vi.fn(),
+    voidTransaction: vi.fn(),
+    getCategories: vi.fn(),
+    addTransaction: vi.fn(),
+  }))
+
+vi.mock('../services/expenseService', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    getTransactions,
+    voidTransaction,
+    getCategories,
+    addTransaction,
+  }
+})
+
+const { getAccounts } = vi.hoisted(() => ({ getAccounts: vi.fn() }))
+vi.mock('../services/accountService', async (importOriginal) => {
+  const actual = await importOriginal()
+  return { ...actual, getAccounts }
+})
+
+// The Dashboard's copy of the modal on main uses dashboardService; stub it
+// too so any test rendering both paths gets stable fixtures.
 vi.mock('../services/dashboardService', async (importOriginal) => ({
   ...(await importOriginal()),
-  getCategories: vi.fn().mockResolvedValue([
-    { id: 1, name: 'Food & Drinks', transaction_type: 'expense' },
-    { id: 9, name: 'Allowance', transaction_type: 'income' },
-  ]),
-  getAccounts: vi.fn().mockResolvedValue([
-    { id: '11111111-0000-4000-8000-000000000001', name: 'Cash', account_type: 'cash' },
-    { id: '11111111-0000-4000-8000-000000000002', name: 'TNG eWallet', account_type: 'ewallet' },
-    { id: '11111111-0000-4000-8000-000000000003', name: 'Maybank Savings', account_type: 'bank' },
-  ]),
-  addTransaction: vi.fn().mockResolvedValue({ id: 'seeded-tx' }),
+  getCategories,
+  getAccounts,
+  addTransaction,
 }))
+
+beforeEach(() => {
+  getTransactions.mockReset().mockResolvedValue(enriched(mockTransactions))
+  getAccounts.mockReset().mockResolvedValue(accountsData)
+  getCategories.mockReset().mockResolvedValue(categoriesData)
+  voidTransaction.mockReset().mockResolvedValue()
+  addTransaction.mockReset().mockResolvedValue({})
+})
 
 import { AuthProvider } from '../contexts/AuthContext'
 import { FabProvider } from '../components/common/FabContext'
@@ -44,6 +85,26 @@ function withProviders(ui, initialEntries = ['/expenses']) {
       </AuthProvider>
     </MemoryRouter>
   )
+}
+
+// Categories/accounts joined names for the mock transactions: the page
+// now reads names via the nested joins (tx.categories.name, tx.accounts.name),
+// so enrich the mock rows the same way the service select does.
+function enriched(txs) {
+  return txs.map((t) => ({
+    ...t,
+    // The mock predates the title/description split: its description
+    // doubles as the required title now (drop the duplicate so text
+    // queries match exactly one element).
+    title: t.title ?? t.description,
+    description: '',
+    // The mock predates the merchant rename: its location field now
+    // carries the merchant concept.
+    merchant: t.merchant ?? t.location,
+    categories: categoriesData.find((c) => c.id === t.category_id) ?? null,
+    accounts: accountsData.find((a) => a.id === t.account_id) ?? null,
+    to_account: accountsData.find((a) => a.id === t.to_account_id) ?? null,
+  }))
 }
 
 describe('Expenses list page', () => {
@@ -65,35 +126,34 @@ describe('Expenses list page', () => {
   // Ages of the 7 mock transactions (see transactions.json)
   const AGES = [0, 0, 1, 1, 2, 3, 4]
 
-  it('renders search, filter tabs and this-month transactions by default', async () => {
+  it('renders search, filter tabs and all transactions by default (All Time)', async () => {
     render(withProviders(<Expenses />))
+    await screen.findByText('Nasi lemak + iced tea at Mamak')
 
     expect(screen.getByLabelText('Search transactions')).toBeInTheDocument()
     const tablist = screen.getByRole('tablist', { name: /filter by transaction type/i })
     expect(within(tablist).getAllByRole('tab')).toHaveLength(4)
 
-    expect(screen.getByText('Nasi lemak + iced tea at Mamak')).toBeInTheDocument()
     expect(screen.getByText('Weekly allowance')).toBeInTheDocument()
 
-    // Summary strip counts the transactions that fall in the current
-    // month under this machine's clock (2–5 depending on date)
-    const expected = countInCurrentMonth(AGES)
-    expect(screen.getByText(new RegExp(`${expected} transactions?`))).toBeInTheDocument()
+    // All Time is the default period: every mock transaction shows
+    expect(screen.getByText(/7 transactions/i)).toBeInTheDocument()
   })
 
   it('All Time reveals transactions from previous months', async () => {
     const user = userEvent.setup()
     render(withProviders(<Expenses />))
+    await screen.findByText('Nasi lemak + iced tea at Mamak')
 
     await user.click(screen.getByRole('tab', { name: 'All Time' }))
     expect(screen.getByText(/7 transactions/i)).toBeInTheDocument()
-    // Both "previous month" candidates are present with All Time
-    expect(screen.queryByText('Top up eWallet') ?? screen.getByText('Top up eWallet')).toBeInTheDocument()
+    expect(screen.getByText('Top up eWallet')).toBeInTheDocument()
   })
 
   it('custom date range wins over the period chips', async () => {
     const user = userEvent.setup()
     render(withProviders(<Expenses />))
+    await screen.findByText('Nasi lemak + iced tea at Mamak')
 
     const today = new Date()
     const fmt = (d) => d.toISOString().slice(0, 10)
@@ -102,8 +162,6 @@ describe('Expenses list page', () => {
     await user.type(screen.getByLabelText('Range start date'), fmt(start))
     await user.type(screen.getByLabelText('Range end date'), fmt(today))
 
-    // Yesterday + today: 0, 1, or 2 transactions depending on where the
-    // two "1 day ago" and two "today" rows land relative to midnight
     const inRange = countInCurrentMonth([0, 0, 1, 1])
     expect(screen.getByText(new RegExp(`^[0-${inRange}] transactions?$`))).toBeInTheDocument()
     expect(screen.queryByText('Movie ticket')).not.toBeInTheDocument()
@@ -112,13 +170,13 @@ describe('Expenses list page', () => {
   it('sorts by highest amount with a flat list', async () => {
     const user = userEvent.setup()
     render(withProviders(<Expenses />))
+    await screen.findByText('Nasi lemak + iced tea at Mamak')
 
     await user.click(screen.getByRole('tab', { name: 'All Time' }))
     await user.click(screen.getByRole('button', { name: 'Sort transactions' }))
     const listbox = screen.getByRole('listbox', { name: 'Sort transactions' })
     await user.click(within(listbox).getByRole('option', { name: 'Highest amount' }))
 
-    // Day-group headers flatten away; first row is the RM 300 income
     const flatList = screen.getByRole('list', { name: 'Transactions' })
     const rows = within(flatList).getAllByRole('listitem')
     expect(within(rows[0]).getByText('Weekly allowance')).toBeInTheDocument()
@@ -128,6 +186,7 @@ describe('Expenses list page', () => {
   it('filters by transaction type', async () => {
     const user = userEvent.setup()
     render(withProviders(<Expenses />))
+    await screen.findByText('Nasi lemak + iced tea at Mamak')
 
     await user.click(screen.getByRole('tab', { name: 'Income' }))
 
@@ -136,16 +195,16 @@ describe('Expenses list page', () => {
     expect(screen.queryByText('Nasi lemak + iced tea at Mamak')).not.toBeInTheDocument()
   })
 
-  it('searches by description and location', async () => {
+  it('searches by title and merchant', async () => {
     const user = userEvent.setup()
     render(withProviders(<Expenses />))
+    await screen.findByText('Nasi lemak + iced tea at Mamak')
 
-    await user.type(screen.getByLabelText('Search transactions'), 'mamak')
+    await user.type(screen.getByLabelText('Search transactions'), 'nasi lemak')
     expect(screen.getByText('Nasi lemak + iced tea at Mamak')).toBeInTheDocument()
     expect(screen.queryByText('Weekly allowance')).not.toBeInTheDocument()
 
     await user.clear(screen.getByLabelText('Search transactions'))
-    // Movie ticket is last month — switch to All Time to reach it
     await user.click(screen.getByRole('tab', { name: 'All Time' }))
     await user.type(screen.getByLabelText('Search transactions'), 'mid valley')
     expect(screen.getByText('Movie ticket')).toBeInTheDocument()
@@ -155,15 +214,16 @@ describe('Expenses list page', () => {
   it('shows the empty state when nothing matches', async () => {
     const user = userEvent.setup()
     render(withProviders(<Expenses />))
+    await screen.findByText('Nasi lemak + iced tea at Mamak')
 
     await user.type(screen.getByLabelText('Search transactions'), 'zzz-no-match')
     expect(screen.getByText('No transactions found')).toBeInTheDocument()
   })
 
-  it('groups transactions under date headers with Today first', () => {
+  it('groups transactions under date headers with Today first', async () => {
     render(withProviders(<Expenses />))
+    await screen.findByText('Nasi lemak + iced tea at Mamak')
 
-    // The normalised mock data puts two transactions on today.
     expect(screen.getByRole('region', { name: 'Today' })).toBeInTheDocument()
     const today = screen.getByRole('region', { name: 'Today' })
     expect(within(today).getByText('Nasi lemak + iced tea at Mamak')).toBeInTheDocument()
@@ -179,33 +239,30 @@ describe('Expenses list page', () => {
         </>
       )
     )
+    await screen.findByText('Nasi lemak + iced tea at Mamak')
 
-    // Page registered its modal through FabContext; the FAB is the last
-    // "Add Transaction" button in the DOM (after the desktop toolbar one).
     const fab = screen.getAllByRole('button', { name: 'Add Transaction' }).at(-1)
     await user.click(fab)
     const dialog = await screen.findByRole('dialog', { name: 'Add Transaction' })
     expect(within(dialog).getByLabelText('Amount (RM)')).toBeInTheDocument()
-    expect(
-      within(dialog).queryByText(/gets its real form in the module phases/i)
-    ).not.toBeInTheDocument()
   })
 })
 
 describe('AddTransactionModal', () => {
-  it('shows category and single account picker for expense type', () => {
+  it('shows category and single account picker for expense type', async () => {
     render(<AddTransactionModal open onClose={vi.fn()} />)
+    await screen.findByLabelText('Account')
 
     expect(screen.getByRole('dialog', { name: 'Add Transaction' })).toBeInTheDocument()
     expect(screen.getByLabelText('Amount (RM)')).toBeInTheDocument()
     expect(screen.getByLabelText('Category')).toBeInTheDocument()
-    expect(screen.getByLabelText('Account')).toBeInTheDocument()
     expect(screen.queryByLabelText('From')).not.toBeInTheDocument()
   })
 
   it('switches to from/to pickers for transfer type', async () => {
     const user = userEvent.setup()
     render(<AddTransactionModal open onClose={vi.fn()} />)
+    await screen.findByLabelText('Account')
 
     await user.click(screen.getByRole('button', { name: 'Transfer' }))
 
@@ -217,6 +274,7 @@ describe('AddTransactionModal', () => {
   it('validates amount and shows an error', async () => {
     const user = userEvent.setup()
     render(<AddTransactionModal open onClose={vi.fn()} />)
+    await screen.findByLabelText('Account')
 
     await user.click(screen.getByRole('button', { name: 'Save Transaction' }))
     expect(screen.getByRole('alert')).toHaveTextContent(/valid amount/i)
@@ -225,9 +283,11 @@ describe('AddTransactionModal', () => {
   it('rejects a transfer to the same account', async () => {
     const user = userEvent.setup()
     render(<AddTransactionModal open onClose={vi.fn()} />)
+    await screen.findByLabelText('Account')
 
     await user.click(screen.getByRole('button', { name: 'Transfer' }))
     await user.type(screen.getByLabelText('Amount (RM)'), '50')
+    await user.type(screen.getByLabelText('Title'), 'Move money')
     await user.selectOptions(screen.getByLabelText('From'), accounts(0))
     await user.selectOptions(screen.getByLabelText('To'), accounts(0))
 
@@ -235,10 +295,30 @@ describe('AddTransactionModal', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(/different account/i)
   })
 
+  it('requires a title before saving', async () => {
+    const user = userEvent.setup()
+    const onClose = vi.fn()
+    render(<AddTransactionModal open onClose={onClose} />)
+    await screen.findByLabelText('Account')
+
+    await user.type(screen.getByLabelText('Amount (RM)'), '12.50')
+    await user.selectOptions(
+      screen.getByLabelText('Category'),
+      screen.getByRole('option', { name: 'Food & Drinks' }).value
+    )
+    const accountSelect = screen.getByLabelText('Account')
+    await user.selectOptions(accountSelect, within(accountSelect).getAllByRole('option')[1].value)
+
+    await user.click(screen.getByRole('button', { name: 'Save Transaction' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(/enter a title/i)
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
   it('accepts a valid expense submission and closes', async () => {
     const user = userEvent.setup()
     const onClose = vi.fn()
     render(<AddTransactionModal open onClose={onClose} />)
+    await screen.findByLabelText('Account')
 
     await user.type(screen.getByLabelText('Amount (RM)'), '12.50')
     await user.selectOptions(
@@ -248,10 +328,11 @@ describe('AddTransactionModal', () => {
     const accountSelect = screen.getByLabelText('Account')
     const firstOption = within(accountSelect).getAllByRole('option')[1]
     await user.selectOptions(accountSelect, firstOption.value)
-    await user.type(screen.getByLabelText('Description'), 'Test lunch')
+    await user.type(screen.getByLabelText('Title'), 'Test lunch')
+    await user.type(screen.getByLabelText(/Description/), 'a birthday treat')
 
     await user.click(screen.getByRole('button', { name: 'Save Transaction' }))
-    expect(onClose).toHaveBeenCalled()
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })

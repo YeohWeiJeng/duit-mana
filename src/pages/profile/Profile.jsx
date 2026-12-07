@@ -21,6 +21,14 @@ import {
   Wallet,
 } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
+
+/** Current time as a datetime-local input value in the browser's
+    timezone (toISOString alone would give UTC — hours off for +08:00). */
+function nowLocalInput() {
+  const d = new Date()
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset())
+  return d.toISOString().slice(0, 16)
+}
 import Modal from '../../components/common/Modal'
 import ConfirmDialog from '../../components/common/ConfirmDialog'
 import Pagination from '../../components/common/Pagination'
@@ -29,7 +37,18 @@ import Button from '../../components/common/Button'
 import { Avatar } from '../../components/common/Navbar'
 import { useAuth } from '../../contexts/AuthContext'
 import profile from '../../data/mock/profile.json'
-import { getAccounts, subscribe as subscribeAccounts, updateAccount } from '../../data/mock/accountStore'
+import { getAccounts, updateAccount as updateAccountApi, addAccount as addAccountApi, deleteAccount as deleteAccountApi, computeBalances } from '../../services/accountService'
+import { getTransactions, addTransaction as addTransactionApi, getCategories } from '../../services/expenseService'
+
+/** Looks up a global category id by name, scoped to the transaction type. */
+async function findCategoryId(name, transactionType) {
+  const cats = await getCategories()
+  const match = cats.find(
+    (c) => c.name === name && c.transaction_type === transactionType
+  )
+  if (!match) throw new Error(`Missing "${name}" category in the database.`)
+  return match.id
+}
 import categories from '../../data/mock/categories.json'
 import { mockTransactions as transactions } from '../../data/mock'
 import {
@@ -63,31 +82,17 @@ const SORTS = [
   { value: 'liked', label: 'Most liked' },
 ]
 
-/** Account balance math shared with the Dashboard (opening ± deltas). */
-function currentBalance(account) {
-  const delta = transactions
-    .filter(
-      (t) =>
-        (t.transaction_type === 'expense' || t.transaction_type === 'income') &&
-        t.account_id === account.id
-    )
-    .reduce(
-      (total, t) => total + Number(t.amount) * (t.transaction_type === 'expense' ? -1 : 1),
-      0
-    )
-  const transfersIn = transactions
-    .filter((t) => t.transaction_type === 'transfer' && t.to_account_id === account.id)
-    .reduce((total, t) => total + Number(t.amount), 0)
-  const transfersOut = transactions
-    .filter((t) => t.transaction_type === 'transfer' && t.from_account_id === account.id)
-    .reduce((total, t) => total - Number(t.amount), 0)
-  return Number(account.opening_balance) + delta + transfersIn + transfersOut
+/** Account balance math shared with the Dashboard (opening ± deltas).
+    `txs` is the user's real Supabase transactions; falls back to the
+    mock store only while nothing is loaded. */
+function currentBalance(account, balances) {
+  return balances?.[account.id] ?? Number(account.opening_balance)
 }
 
 /** Edit form — the shared composer pattern with `initial` prefill. The
     currently attached transaction is pinned above the options so it
     stays visible even outside the recent 5. */
-function EditPostModal({ open, onClose, initial, onSave }) {
+function EditPostModal({ open, onClose, initial, onSave, accounts }) {
   const MY_EXPENSES = transactions
     .filter((t) => t.transaction_type === 'expense')
     .sort((a, b) => new Date(b.transaction_date) - new Date(a.transaction_date))
@@ -95,7 +100,7 @@ function EditPostModal({ open, onClose, initial, onSave }) {
       ...t,
       category_name: categories.find((c) => c.id === t.category_id)?.name ?? 'Uncategorised',
       account_name:
-        getAccounts().find((a) => a.id === t.account_id)?.name ?? '—',
+        (accounts ?? []).find((a) => a.id === t.account_id)?.name ?? '—',
     }))
 
   const [content, setContent] = useState(initial?.content ?? '')
@@ -358,19 +363,24 @@ export function PublicProfileCard({ name, memberSince }) {
   )
 }
 
-/** Edit Account modal — sets the account's opening balance (and name).
-    Balances everywhere derive from opening_balance, so this is the
-    honest way to seed a wallet (never fake income, which would distort
-    analytics). */
-function EditAccountModal({ open, onClose, account, onSave }) {
-  const [name, setName] = useState(account?.name ?? '')
-  const [opening, setOpening] = useState(account?.opening_balance ?? '')
-  const [error, setError] = useState('')
+/** Add Account modal — new wallet with name, type and opening balance. */
+const ACCOUNT_TYPES = [
+  { value: 'cash', label: 'Cash' },
+  { value: 'ewallet', label: 'E-Wallet' },
+  { value: 'bank', label: 'Bank' },
+]
 
-  function submit(e) {
+function AddAccountModal({ open, onClose, onSaved }) {
+  const [name, setName] = useState('')
+  const [type, setType] = useState('cash')
+  const [opening, setOpening] = useState('')
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  async function submit(e) {
     e.preventDefault()
     setError('')
-    const value = Number(opening)
+    const value = Number(opening || 0)
     if (!name.trim()) {
       setError('Please enter the account name.')
       return
@@ -379,12 +389,144 @@ function EditAccountModal({ open, onClose, account, onSave }) {
       setError('Opening balance must be zero or a positive number.')
       return
     }
-    onSave({ name: name.trim(), openingBalance: value.toFixed(2) })
+    setSaving(true)
+    try {
+      await addAccountApi({
+        name: name.trim(),
+        account_type: type,
+        opening_balance: value.toFixed(2),
+      })
+      onClose()
+      onSaved?.()
+    } catch (err) {
+      setError(err.message ?? 'Could not create the account.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const inputClass =
+    'w-full rounded-xl border border-primary-light bg-white px-4 py-2.5 text-sm text-ink outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20'
+
+  return (
+    <Modal open={open} onClose={onClose} title="Add Account" maxWidth="max-w-sm">
+      <form onSubmit={submit} className="space-y-4">
+        {error && (
+          <div
+            role="alert"
+            className="rounded-xl border border-expense/30 bg-expense/10 px-3 py-2 text-sm text-expense"
+          >
+            {error}
+          </div>
+        )}
+        <div>
+          <label htmlFor="new-acct-name" className="mb-1 block text-sm font-medium text-ink/80">
+            Account name
+          </label>
+          <input
+            id="new-acct-name"
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="e.g. Touch 'n Go eWallet"
+            className={inputClass}
+          />
+        </div>
+        <div>
+          <label htmlFor="new-acct-type" className="mb-1 block text-sm font-medium text-ink/80">
+            Type
+          </label>
+          <select
+            id="new-acct-type"
+            value={type}
+            onChange={(e) => setType(e.target.value)}
+            className={inputClass}
+          >
+            {ACCOUNT_TYPES.map((t) => (
+              <option key={t.value} value={t.value}>
+                {t.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="new-acct-opening" className="mb-1 block text-sm font-medium text-ink/80">
+            Opening balance (RM)
+          </label>
+          <input
+            id="new-acct-opening"
+            type="number"
+            min="0"
+            step="0.01"
+            value={opening}
+            onChange={(e) => setOpening(e.target.value)}
+            placeholder="0.00"
+            className={inputClass}
+          />
+          <p className="mt-1 text-xs text-ink/50">
+            The money you already have in this wallet right now. Your balance
+            = this + income − expenses.
+          </p>
+        </div>
+        <div className="flex gap-2 pt-1">
+          <Button type="button" variant="secondary" className="flex-1" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" className="flex-1" disabled={saving}>
+            {saving ? 'Creating…' : 'Create Account'}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+/** Edit Account modal — sets the account's opening balance (and name).
+    Balances everywhere derive from opening_balance, so this is the
+    honest way to seed a wallet (never fake income, which would distort
+    analytics). */
+function EditAccountModal({ open, onClose, account, currentBalance, onSave }) {
+  const [name, setName] = useState(account?.name ?? '')
+  // Round to 2 decimals — balance math accumulates binary float noise
+  // (e.g. -2.6500000000000057) that must never show in a money input.
+  const [targetBalance, setTargetBalance] = useState(
+    currentBalance != null
+      ? (Math.round(currentBalance * 100) / 100).toFixed(2)
+      : ''
+  )
+  const [error, setError] = useState('')
+
+  // The user enters what the wallet actually holds NOW. Any difference
+  // from the tracked balance is recorded as a real adjustment transaction
+  // (income if money was added, expense if removed) so the change is
+  // visible in Expenses history and analytics — not silently swallowed
+  // by an opening-balance edit.
+  const adjustment =
+    Math.round((Number(targetBalance) - (currentBalance ?? 0)) * 100) / 100
+
+  function submit(e) {
+    e.preventDefault()
+    setError('')
+    const target = Number(targetBalance)
+    if (!name.trim()) {
+      setError('Please enter the account name.')
+      return
+    }
+    if (Number.isNaN(target) || target < 0) {
+      setError('Current balance must be zero or a positive number.')
+      return
+    }
+    onSave({ name: name.trim(), adjustment })
     onClose()
   }
 
   const inputClass =
     'w-full rounded-xl border border-primary-light bg-white px-4 py-2.5 text-sm text-ink outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20'
+
+  const fmt = (v) => formatCurrency(Number(v ?? 0))
+  const diff = Math.round(
+    (Number(targetBalance) - (currentBalance ?? 0)) * 100
+  ) / 100
 
   return (
     <Modal open={open} onClose={onClose} title="Edit Account" maxWidth="max-w-sm">
@@ -410,23 +552,28 @@ function EditAccountModal({ open, onClose, account, onSave }) {
           />
         </div>
         <div>
-          <label htmlFor="acct-opening" className="mb-1 block text-sm font-medium text-ink/80">
-            Opening balance (RM)
+          <label htmlFor="acct-current" className="mb-1 block text-sm font-medium text-ink/80">
+            Current balance (RM)
           </label>
           <input
-            id="acct-opening"
+            id="acct-current"
             type="number"
             min="0"
             step="0.01"
-            value={opening}
-            onChange={(e) => setOpening(e.target.value)}
-            placeholder="0.00"
+            value={targetBalance}
+            onChange={(e) => setTargetBalance(e.target.value)}
             className={inputClass}
           />
           <p className="mt-1 text-xs text-ink/50">
-            The money you already had when you started using the app. Your
-            balance = this + income − expenses. Recording it as income
-            would distort your analytics.
+            Duit Mana? thinks this account holds{' '}
+            <span className="font-semibold">{fmt(currentBalance)}</span>. Enter
+            what it <span className="font-semibold">actually</span> holds —
+            useful when you forgot to record a transaction.{' '}
+            {Number.isFinite(diff) && diff !== 0 && (
+              <span className={diff > 0 ? 'text-income' : 'text-expense'}>
+                We'll record a {diff > 0 ? 'RM ' + fmt(Math.abs(diff)).slice(2) + ' income' : 'RM ' + fmt(Math.abs(diff)).slice(2) + ' expense'} adjustment to fix this.
+              </span>
+            )}
           </p>
         </div>
         <div className="flex gap-2 pt-1">
@@ -458,10 +605,33 @@ export default function Profile() {
   const [sort, setSort] = useState('newest')
   const [page, setPage] = useState(1)
   const [editingAccount, setEditingAccount] = useState(null)
+  const [addingAccount, setAddingAccount] = useState(false)
+  const [deletingAccount, setDeletingAccount] = useState(null)
   const [privateAmounts, setPrivateAmounts] = useState(false)
   const [emailNotif, setEmailNotif] = useState(true)
-  const [accounts, setAccounts] = useState(getAccounts)
-  useEffect(() => subscribeAccounts(setAccounts), [])
+  const [accounts, setAccounts] = useState([])
+  const [balances, setBalances] = useState({})
+
+  // My module's data: accounts + balances from Supabase
+  async function reloadAccounts() {
+    const [acctRows, txRows] = await Promise.all([
+      getAccounts(),
+      getTransactions(),
+    ])
+    setAccounts(acctRows)
+    setBalances(computeBalances(acctRows, txRows))
+  }
+
+  useEffect(() => {
+    let cancelled = false
+    reloadAccounts().catch(() => {
+      if (!cancelled) setAccounts([])
+    })
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   useEffect(() => subscribe(setPosts), [])
   useEffect(() => subscribeGroups(setGroups), [])
@@ -472,7 +642,10 @@ export default function Profile() {
   })
 
   // Stats (5 tiles — includes the user's post count)
-  const totalBalance = accounts.reduce((total, a) => total + currentBalance(a), 0)
+  const totalBalance = accounts.reduce(
+    (total, a) => total + currentBalance(a, balances),
+    0
+  )
   const stats = [
     { label: 'Total Balance', value: formatCurrency(totalBalance) },
     { label: 'Transactions', value: String(transactions.length) },
@@ -592,9 +765,12 @@ export default function Profile() {
               <li key={account.id} className="flex items-center justify-between gap-2 px-4 py-3">
                 <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
                   {account.name}
+                  <span className="ml-2 rounded-full bg-primary-light/40 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-ink/50">
+                    {account.account_type}
+                  </span>
                 </span>
                 <span className="text-sm font-bold text-ink">
-                  {formatCurrency(currentBalance(account))}
+                  {formatCurrency(currentBalance(account, balances))}
                 </span>
                 <button
                   type="button"
@@ -604,12 +780,31 @@ export default function Profile() {
                 >
                   <Pencil size={15} />
                 </button>
+                <button
+                  type="button"
+                  aria-label={`Delete account ${account.name}`}
+                  onClick={() => setDeletingAccount(account)}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-ink/40 transition hover:bg-expense/10 hover:text-expense"
+                >
+                  <Trash2 size={15} />
+                </button>
               </li>
             ))}
+            {accounts.length === 0 && (
+              <li className="px-4 py-6 text-center text-sm text-ink/50">
+                No accounts yet — add one to start tracking.
+              </li>
+            )}
           </ul>
-          <div className="border-t border-primary-light/50 px-4 py-3">
-            <Button variant="secondary" size="sm" className="w-full" to="/expenses">
-              Manage in Expenses
+          <div className="flex gap-2 border-t border-primary-light/50 px-4 py-3">
+            <Button
+              variant="secondary"
+              size="sm"
+              className="flex-1"
+              onClick={() => setAddingAccount(true)}
+            >
+              <Plus size={14} />
+              Add Account
             </Button>
           </div>
         </section>
@@ -807,6 +1002,7 @@ export default function Profile() {
             open
             onClose={() => setEditingPost(null)}
             initial={editingPost}
+            accounts={accounts}
             onSave={handleSavePost}
           />
         )}
@@ -817,11 +1013,58 @@ export default function Profile() {
             open
             onClose={() => setEditingAccount(null)}
             account={editingAccount}
-            onSave={({ name, openingBalance }) =>
-              updateAccount(editingAccount.id, { name, openingBalance })
-            }
+            currentBalance={currentBalance(editingAccount, balances)}
+            onSave={async ({ name, adjustment }) => {
+              await updateAccountApi(editingAccount.id, { name })
+              if (Math.abs(adjustment) >= 0.005) {
+                // Record the balance correction as a real transaction so it
+                // shows in Expenses history and analytics.
+                const kind =
+                  adjustment > 0
+                    ? { type: 'income', cat: 'Side Income' }
+                    : { type: 'expense', cat: 'Others' }
+                await addTransactionApi({
+                  transaction_type: kind.type,
+                  amount: Math.abs(adjustment).toFixed(2),
+                  category_id: await findCategoryId(kind.cat, kind.type),
+                  account_id: editingAccount.id,
+                  title: 'Balance adjustment',
+                  description: '',
+                  date: nowLocalInput(),
+                  merchant: '',
+                  items: [],
+                })
+              }
+              await reloadAccounts()
+            }}
           />
         )}
+
+        {/* Add account modal */}
+        {addingAccount && (
+          <AddAccountModal
+            open
+            onClose={() => setAddingAccount(false)}
+            onSaved={reloadAccounts}
+          />
+        )}
+
+        {/* Delete account confirmation */}
+        <ConfirmDialog
+          open={!!deletingAccount}
+          title={`Delete ${deletingAccount?.name ?? 'account'}?`}
+          message="The account and all of its transactions will be permanently removed. Balances and analytics will update immediately. This cannot be undone."
+          confirmLabel="Delete Account"
+          onConfirm={async () => {
+            try {
+              await deleteAccountApi(deletingAccount.id)
+            } finally {
+              setDeletingAccount(null)
+              await reloadAccounts()
+            }
+          }}
+          onClose={() => setDeletingAccount(null)}
+        />
 
         {/* Delete confirmation (app-wide destructive-action rule) */}
         <ConfirmDialog

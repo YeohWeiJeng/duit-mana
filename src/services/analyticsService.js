@@ -23,8 +23,8 @@ export async function getTransactions() {
   const { data, error } = await supabase
     .from('transactions')
     .select(
-      `id, transaction_type, amount, description, transaction_date,
-       location, receipt_url, status, category_id, account_id, to_account_id,
+      `id, transaction_type, amount, title, description, items, transaction_date,
+       merchant, receipt_url, status, category_id, account_id, to_account_id,
        category:categories ( name ),
        account:accounts!transactions_account_id_fkey ( name, account_type ),
        to_account:accounts!transactions_to_account_id_fkey ( name )`
@@ -52,35 +52,3 @@ export async function getAccountsWithBalances() {
   return data ?? []
 }
 
-/**
- * My net balance per group, from the group_member_balances view.
- * Returns one row per membership:
- *   { group_id, group_name, group_status, net_balance }
- * Rows for groups the user is an external/non-user member of can't
- * appear here (the view's user_id is null for those — they simply
- * never show up, which is correct for the current-user perspective).
- */
-export async function getMyGroupBalances() {
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return []
-
-  const { data, error } = await supabase
-    .from('group_member_balances')
-    .select(
-      `member_id, group_id, user_id, display_name, is_external, net_balance,
-       group:expense_groups ( id, name, status )`
-    )
-    .eq('user_id', user.id)
-    .order('group_id', { ascending: true })
-  if (error) throw error
-
-  return (data ?? [])
-    .filter((row) => row.group) // group row deleted but membership lingered
-    .map((row) => ({
-      member_id: row.member_id,
-      group_id: row.group_id,
-      group_name: row.group.name,
-      group_status: row.group.status,
-      net_balance: row.net_balance,
-    }))
-}

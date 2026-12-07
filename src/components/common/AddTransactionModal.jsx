@@ -1,18 +1,20 @@
 /**
  * Add/Edit Transaction modal — the create/edit form for personal
  * transactions. Accounts and categories load from Supabase; saving goes
- * through dashboardService. Pass `transaction` to edit an existing row.
+ * through expenseService. Pass `transaction` to edit an existing row.
  */
 import { useEffect, useMemo, useState } from 'react'
 import Modal from './Modal'
 import Button from './Button'
+import { getAccounts } from '../../services/accountService'
 import {
   addTransaction,
   updateTransaction,
   validateTransaction,
   getCategories,
-  getAccounts,
-} from '../../services/dashboardService'
+} from '../../services/expenseService'
+import { uploadReceipt } from '../../services/receiptStorage'
+import { supabase } from '../../lib/supabaseClient'
 
 const inputClass =
   'w-full rounded-xl border border-primary-light bg-white px-4 py-2.5 text-sm text-ink placeholder-ink/40 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20'
@@ -29,16 +31,36 @@ function nowLocal() {
   return d.toISOString().slice(0, 16)
 }
 
+/** ISO timestamp (or datetime-local string) → datetime-local input value,
+    shifted to the browser's timezone so the displayed time matches what
+    was originally saved. */
+function toLocalInput(value) {
+  const d = new Date(value)
+  if (Number.isNaN(d.getTime())) return nowLocal()
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset())
+  return d.toISOString().slice(0, 16)
+}
+
 function formFrom(initial) {
+  // Editing passes a DB row (transaction_date) while the OCR prefill
+  // passes a form-shaped object (date) — accept both, and keep the
+  // transaction's original date/time unless the user changes it.
+  const rawDate = initial?.date ?? initial?.transaction_date ?? null
+  const date = rawDate ? toLocalInput(rawDate) : nowLocal()
   return {
     transaction_type: initial?.transaction_type ?? 'expense',
     amount: initial?.amount ?? '',
     category_id: initial?.category_id ?? '',
     account_id: initial?.account_id ?? '',
     to_account_id: initial?.to_account_id ?? '',
+    title: initial?.title ?? initial?.description ?? '',
     description: initial?.description ?? '',
-    date: initial?.date ?? nowLocal(),
-    location: initial?.location ?? '',
+    date,
+    merchant: initial?.merchant ?? '',
+    items: (initial?.items ?? []).map((i) => ({
+      name: i.name ?? '',
+      price: i.price ?? '',
+    })),
   }
 }
 
@@ -57,14 +79,18 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
     setSeedKey(formSeed)
     setForm(formFrom(formSeed))
     setError('')
+    // Load pickers fresh each open so a newly added account appears
+    getAccounts()
+      .then(setAccounts)
+      .catch(() => setAccounts([]))
+    getCategories()
+      .then(setCategories)
+      .catch(() => setCategories([]))
   }
-  const [saving, setSaving] = useState(false)
 
-  const editing = !!transaction
-
-  // Load pickers fresh each open so a newly added account appears
   useEffect(() => {
     if (!open) return
+    setError('')
     getAccounts()
       .then(setAccounts)
       .catch(() => setAccounts([]))
@@ -76,11 +102,28 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
   function setField(key, value) {
     setForm((f) => ({ ...f, [key]: value }))
   }
+  const [saving, setSaving] = useState(false)
 
+  const editing = !!transaction
   const relevantCategories = useMemo(
     () => categories.filter((c) => c.transaction_type === form.transaction_type),
     [categories, form.transaction_type]
   )
+
+  // Auto-sum helpers for the items list. Only valid items count; sums are
+  // rounded to 2 decimals so float noise never leaks into the total.
+  const validItems = (form.items ?? []).filter(
+    (i) => (i.name ?? '').trim() && Number(i.price) > 0
+  )
+  const hasValidItems = validItems.length > 0
+  const itemsSum =
+    Math.round(
+      validItems.reduce((sum, i) => sum + Number(i.price), 0) * 100
+    ) / 100
+  const amountMatchesSum =
+    hasValidItems &&
+    form.amount !== '' &&
+    Math.abs(Number(form.amount) - itemsSum) < 0.005
 
   async function handleSubmit(e) {
     e.preventDefault()
@@ -94,15 +137,35 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
 
     setSaving(true)
     try {
+      let saved
       if (editing) {
-        await updateTransaction(transaction.id, form)
+        saved = await updateTransaction(transaction.id, form)
       } else {
-        await addTransaction(form)
+        saved = await addTransaction(form)
+
+        // Receipt image (from the scan flow): upload to Storage, then
+        // stamp the path on the transaction. A failed upload shouldn't
+        // lose the saved transaction — it just saves without the receipt.
+        const receiptFile = initial?.receiptFile ?? null
+        if (receiptFile) {
+          try {
+            const {
+              data: { user },
+            } = await supabase.auth.getUser()
+            const path = await uploadReceipt(receiptFile, user.id)
+            await supabase
+              .from('transactions')
+              .update({ receipt_url: path })
+              .eq('id', saved.id)
+          } catch {
+            /* receipt upload is best-effort */
+          }
+        }
       }
       onClose()
       setForm(formFrom(null))
       setSeedKey(null)
-      onSaved?.()
+      onSaved?.(saved)
     } catch (err) {
       setError(err.message ?? 'Could not save the transaction.')
     } finally {
@@ -152,7 +215,7 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
         {/* Amount */}
         <div>
           <label htmlFor="tx-amount" className="mb-1 block text-sm font-medium text-ink/80">
-            Amount (RM)
+            {form.transaction_type === 'income' ? 'Amount received (RM)' : 'Amount (RM)'}
           </label>
           <input
             id="tx-amount"
@@ -164,6 +227,28 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
             placeholder="0.00"
             className={inputClass}
           />
+          {/* Auto-sum: when items are listed, one tap fills the total
+              with their sum (rounded to 2 decimals to avoid float noise). */}
+          {hasValidItems && (
+            <div className="mt-1 flex items-center justify-between text-xs">
+              <span className="text-ink/50">
+                Items add up to{' '}
+                <span className="font-semibold text-ink/70">
+                  RM {itemsSum.toFixed(2)}
+                </span>
+                {amountMatchesSum && <span> ✓ matches the amount</span>}
+              </span>
+              {!amountMatchesSum && (
+                <button
+                  type="button"
+                  onClick={() => setField('amount', itemsSum.toFixed(2))}
+                  className="font-semibold text-primary underline hover:text-primary/80"
+                >
+                  Use as total
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Category — expenses and income only */}
@@ -249,23 +334,134 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
           </div>
         )}
 
-        {/* Description */}
+        {/* Title — required short label */}
+        <div>
+          <label htmlFor="tx-title" className="mb-1 block text-sm font-medium text-ink/80">
+            Title
+          </label>
+          <input
+            id="tx-title"
+            type="text"
+            value={form.title}
+            onChange={(e) => setField('title', e.target.value)}
+            placeholder={
+              form.transaction_type === 'income'
+                ? 'e.g. Monthly allowance'
+                : form.transaction_type === 'transfer'
+                  ? 'e.g. Top up eWallet'
+                  : 'e.g. Lunch at mamak'
+            }
+            className={inputClass}
+          />
+        </div>
+
+        {/* Description — optional comment */}
         <div>
           <label htmlFor="tx-description" className="mb-1 block text-sm font-medium text-ink/80">
-            Description
+            Description <span className="text-xs font-normal text-ink/50">(optional)</span>
           </label>
           <input
             id="tx-description"
             type="text"
             value={form.description}
             onChange={(e) => setField('description', e.target.value)}
-            placeholder="e.g. Lunch at mamak"
+            placeholder={
+              form.transaction_type === 'income'
+                ? 'e.g. from my weekend tuition class'
+                : form.transaction_type === 'transfer'
+                  ? "e.g. keep for next week's food"
+                  : 'e.g. treated Ali for his birthday'
+            }
             className={inputClass}
           />
+          <p className="mt-1 text-xs text-ink/50">
+            Any extra note you want to remember about it.
+          </p>
         </div>
 
+        {/* Items — what exactly was bought (expenses only) */}
+        {form.transaction_type === 'expense' && (
+          <div>
+            <div className="mb-1 flex items-center justify-between">
+              <span className="block text-sm font-medium text-ink/80">
+                Items <span className="text-xs font-normal text-ink/50">(optional)</span>
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setForm((f) => ({
+                    ...f,
+                    items: [...f.items, { name: '', price: '' }],
+                  }))
+                }
+                className="rounded-full border border-primary-light px-2.5 py-0.5 text-xs font-semibold text-primary transition hover:bg-primary-light/30"
+              >
+                + Add item
+              </button>
+            </div>
+            {form.items.length === 0 ? (
+              <p className="rounded-xl bg-primary-light/10 px-3 py-2 text-xs text-ink/50">
+                No items listed — add what you bought if you want the
+                receipt-level detail.
+              </p>
+            ) : (
+              <ul className="space-y-2">
+                {form.items.map((item, idx) => (
+                  <li key={idx} className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={item.name}
+                      aria-label={`Item ${idx + 1} name`}
+                      placeholder="Item name"
+                      onChange={(e) =>
+                        setForm((f) => {
+                          const items = [...f.items]
+                          items[idx] = { ...items[idx], name: e.target.value }
+                          return { ...f, items }
+                        })
+                      }
+                      className={`${inputClass} w-auto! min-w-0 flex-1`}
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={item.price}
+                      aria-label={`Item ${idx + 1} price (RM)`}
+                      placeholder="0.00"
+                      onChange={(e) =>
+                        setForm((f) => {
+                          const items = [...f.items]
+                          items[idx] = { ...items[idx], price: e.target.value }
+                          return { ...f, items }
+                        })
+                      }
+                      className={`${inputClass} w-24! shrink-0`}
+                    />
+                    <button
+                      type="button"
+                      aria-label={`Remove item ${idx + 1}`}
+                      onClick={() =>
+                        setForm((f) => ({
+                          ...f,
+                          items: f.items.filter((_, i) => i !== idx),
+                        }))
+                      }
+                      className="shrink-0 rounded-lg p-1.5 text-ink/40 transition hover:bg-expense/10 hover:text-expense"
+                    >
+                      ×
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
         {/* Date & time */}
-        <div className="grid grid-cols-2 gap-3">
+        {/* Date & time — merchant sits alongside for expenses only.
+            Income/transfer have no merchant or receipt. */}
+        <div className={form.transaction_type === 'expense' ? 'grid grid-cols-2 gap-3' : ''}>
           <div>
             <label htmlFor="tx-date" className="mb-1 block text-sm font-medium text-ink/80">
               Date & time
@@ -278,23 +474,25 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
               className={inputClass}
             />
           </div>
-          <div>
-            <label htmlFor="tx-location" className="mb-1 block text-sm font-medium text-ink/80">
-              Location (optional)
-            </label>
-            <input
-              id="tx-location"
-              type="text"
-              value={form.location}
-              onChange={(e) => setField('location', e.target.value)}
-              placeholder="e.g. KK Mart"
-              className={inputClass}
-            />
-          </div>
+          {form.transaction_type === 'expense' && (
+            <div>
+              <label htmlFor="tx-merchant" className="mb-1 block text-sm font-medium text-ink/80">
+                Merchant (optional)
+              </label>
+              <input
+                id="tx-merchant"
+                type="text"
+                value={form.merchant}
+                onChange={(e) => setField('merchant', e.target.value)}
+                placeholder="Where you spent, e.g. KK Mart"
+                className={inputClass}
+              />
+            </div>
+          )}
         </div>
 
-        {/* Receipt upload — deferred to the OCR stage */}
-        {!editing && (
+        {/* Receipt upload — deferred to the OCR stage; expenses only */}
+        {!editing && form.transaction_type === 'expense' && (
           <div>
             <label className="mb-1 block text-sm font-medium text-ink/80" htmlFor="tx-receipt">
               Receipt (optional)

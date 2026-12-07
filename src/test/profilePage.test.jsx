@@ -13,6 +13,27 @@ vi.mock('../lib/supabaseClient', () => ({
   },
 }))
 
+// Profile's accounts section is Supabase-backed; feed it the mock dataset.
+import accountsData from '../data/mock/accounts.json'
+import { mockTransactions } from '../data/mock'
+const { getAccounts, getTransactions } = vi.hoisted(() => ({
+  getAccounts: vi.fn(),
+  getTransactions: vi.fn(),
+}))
+vi.mock('../services/accountService', async (importOriginal) => ({
+  ...(await importOriginal()),
+  getAccounts,
+}))
+vi.mock('../services/expenseService', async (importOriginal) => ({
+  ...(await importOriginal()),
+  getTransactions,
+}))
+import { beforeEach } from 'vitest'
+beforeEach(() => {
+  getAccounts.mockResolvedValue(accountsData)
+  getTransactions.mockResolvedValue(mockTransactions)
+})
+
 import { AuthProvider } from '../contexts/AuthContext'
 import Profile, { PublicProfileCard } from '../pages/profile/Profile'
 
@@ -41,11 +62,13 @@ describe('Profile page', () => {
     }
   })
 
-  it('lists accounts with balances', () => {
+  it('lists accounts with balances', async () => {
     render(withProviders(<Profile />))
 
     const accountsSection = screen.getByLabelText(/my accounts/i)
-    expect(within(accountsSection).getByText('Cash')).toBeInTheDocument()
+    expect(
+      await within(accountsSection).findByText('Cash')
+    ).toBeInTheDocument()
     expect(within(accountsSection).getByText("Touch 'n Go eWallet")).toBeInTheDocument()
     expect(within(accountsSection).getByText('Maybank Savings')).toBeInTheDocument()
   })

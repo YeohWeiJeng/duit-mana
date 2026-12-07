@@ -15,6 +15,7 @@ export default function Dropdown({
   onChange,
   align = 'left',
   minWidth = '8rem',
+  buttonWidth,
 }) {
   const [open, setOpen] = useState(false)
   const [listPos, setListPos] = useState(null)
@@ -70,6 +71,7 @@ export default function Dropdown({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={label}
+        style={buttonWidth ? { width: buttonWidth } : undefined}
         onClick={() => setOpen((v) => !v)}
         className="flex items-center justify-between gap-2 rounded-full border border-primary-light bg-white px-3 py-1.5 text-sm font-medium text-ink transition hover:border-primary"
       >

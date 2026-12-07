@@ -40,7 +40,7 @@ describe('App shell components', () => {
       .map((l) => l.textContent)
       .join(' ')
 
-    for (const label of ['Dashboard', 'Expenses', 'Groups', 'Community', 'Friends', 'Analytics', 'Profile']) {
+    for (const label of ['Dashboard', 'Expenses', 'Community', 'Friends', 'Analytics', 'Profile']) {
       expect(labels).toContain(label)
     }
     expect(screen.getByRole('button', { name: /log out/i })).toBeInTheDocument()
@@ -78,7 +78,7 @@ describe('App shell components', () => {
       .getAllByRole('link')
       .map((l) => l.textContent)
       .join(' ')
-    for (const label of ['Dashboard', 'Expenses', 'Groups', 'Community', 'Friends', 'Analytics', 'Profile']) {
+    for (const label of ['Dashboard', 'Expenses', 'Community', 'Friends', 'Analytics', 'Profile']) {
       expect(labels).toContain(label)
     }
     expect(within(dialog).getByRole('button', { name: /log out/i })).toBeInTheDocument()

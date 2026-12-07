@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertTriangle, ArrowRight, Plus, ScanLine, TrendingDown, TrendingUp, Users, Wallet, X } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Plus, ScanLine, TrendingDown, TrendingUp, Wallet, X } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
 import AddTransactionModal from '../../components/common/AddTransactionModal'
 import Button from '../../components/common/Button'
@@ -10,7 +10,6 @@ import { useAuth } from '../../hooks/useAuth'
 import {
   getTransactions,
   getAccountsWithBalances,
-  getMyGroupBalances,
 } from '../../services/analyticsService'
 import { computeBalances } from '../../services/dashboardService'
 import { formatCurrency } from '../../utils/formatCurrency'
@@ -94,7 +93,7 @@ function RecentTransaction({ tx }) {
       </span>
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium text-ink">
-          {tx.description}
+          {tx.title ?? tx.description}
         </p>
         <p className="truncate text-xs text-ink/50">
           {isTransfer
@@ -117,7 +116,6 @@ export default function Dashboard() {
   const { profile } = useAuth()
   const [transactions, setTransactions] = useState([])
   const [accounts, setAccounts] = useState([])
-  const [groupBalances, setGroupBalances] = useState([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [balanceNudgeDismissed, setBalanceNudgeDismissed] = useState(false)
@@ -136,12 +134,10 @@ export default function Dashboard() {
     Promise.all([
       getTransactions(),
       getAccountsWithBalances(),
-      getMyGroupBalances(),
     ])
-      .then(([txRows, accountRows, balances]) => {
+      .then(([txRows, accountRows]) => {
         setTransactions(txRows)
         setAccounts(accountRows)
-        setGroupBalances(balances)
         setLoadError('')
         setLoading(false)
       })
@@ -200,24 +196,6 @@ export default function Dashboard() {
     0
   )
   const recent = transactions.slice(0, 5)
-
-  // Group debts from the balances view: active groups split by sign;
-  // closed groups with a remaining balance surface as a hint only
-  const myDebts = []
-  const owedToMe = []
-  let closedUnsettled = 0
-  for (const row of groupBalances) {
-    if (Number(row.net_balance) === 0) continue
-    if (row.group_status === 'closed') {
-      closedUnsettled += Math.abs(Number(row.net_balance))
-      continue
-    }
-    const entry = { groupName: row.group_name, amount: Math.abs(Number(row.net_balance)) }
-    if (Number(row.net_balance) < 0) myDebts.push(entry)
-    else owedToMe.push(entry)
-  }
-  const totalOwed = myDebts.reduce((t, d) => t + d.amount, 0)
-  const totalOwedToMe = owedToMe.reduce((t, d) => t + d.amount, 0)
 
   return (
     <MainLayout title="Dashboard">
@@ -388,55 +366,8 @@ export default function Dashboard() {
           </section>
         </div>
 
-        {/* Right column: group debts + quick actions */}
+        {/* Right column: quick actions */}
         <div className="space-y-6">
-          <section
-            aria-labelledby="debts-heading"
-            className="rounded-card border border-primary-light/60 bg-white p-5 shadow-card"
-          >
-            <div className="flex items-center gap-2">
-              <Users size={18} className="text-primary" />
-              <h2 id="debts-heading" className="text-base font-semibold text-ink">
-                Group Debts
-              </h2>
-            </div>
-
-            <div className="mt-4 space-y-3">
-              <div className="rounded-2xl bg-accent/10 p-3">
-                <p className="text-xs font-medium text-ink/60">You owe</p>
-                <p className="text-lg font-bold text-accent">{formatCurrency(totalOwed)}</p>
-                {myDebts.map((d) => (
-                  <p key={d.groupName} className="flex items-baseline justify-between gap-3 text-xs text-ink/60">
-                    <span className="min-w-0 flex-1 break-words">{d.groupName}</span>
-                    <span className="shrink-0">{formatCurrency(d.amount)}</span>
-                  </p>
-                ))}
-              </div>
-              <div className="rounded-2xl bg-teal/30 p-3">
-                <p className="text-xs font-medium text-ink/60">Owed to you</p>
-                <p className="text-lg font-bold text-income">{formatCurrency(totalOwedToMe)}</p>
-                {owedToMe.map((d) => (
-                  <p key={d.groupName} className="flex items-baseline justify-between gap-3 text-xs text-ink/60">
-                    <span className="min-w-0 flex-1 break-words">{d.groupName}</span>
-                    <span className="shrink-0">{formatCurrency(d.amount)}</span>
-                  </p>
-                ))}
-              </div>
-            </div>
-
-            <Link
-              to="/groups"
-              className="mt-4 flex items-center justify-center gap-1 text-sm font-medium text-primary hover:text-primary/80"
-            >
-              Settle up <ArrowRight size={14} />
-            </Link>
-            {closedUnsettled > 0 && (
-              <p className="mt-2 text-center text-xs text-ink/50">
-                Including {formatCurrency(closedUnsettled)} unsettled in
-                closed groups
-              </p>
-            )}
-          </section>
           <section
             aria-labelledby="quick-heading"
             className="rounded-card border border-primary-light/60 bg-white p-5 shadow-card"
