@@ -26,6 +26,7 @@ import {
   addPostComment,
 } from '../../services/socialService'
 import { copyTransactionPhotosToPost } from '../../services/transactionPhotoService'
+import { getPreferences } from '../../services/profileService'
 import { mockProfile } from '../../data/mock'
 import { formatCurrency } from '../../utils/formatCurrency'
 
@@ -800,9 +801,14 @@ function NewPostModal({
   initial,
   transactions,
 }) {
+  const { profile } = useAuth()
   const [content, setContent] = useState(initial?.content ?? '')
   const [attachedId, setAttachedId] = useState(initial?.transaction_id ?? '')
-  const [hideAmount, setHideAmount] = useState(initial?.hide_amount ?? false)
+  // New posts pre-tick "Hide the amount from friends" when the user has
+  // Private Amounts by Default enabled (editing keeps the post's value).
+  const [hideAmount, setHideAmount] = useState(
+    initial ? (initial.hide_amount ?? false) : !!getPreferences(profile).private_amounts_by_default
+  )
   const [txQuery, setTxQuery] = useState('')
 
   // Photo attachment: the File object plus a preview object-URL. The URL
@@ -1115,7 +1121,9 @@ function NewPostModal({
                       aria-pressed={selected}
                       onClick={() => {
                         setAttachedId(selected ? '' : t.id)
-                        setHideAmount(false)
+                        setHideAmount(
+                          selected ? false : !!getPreferences(profile).private_amounts_by_default
+                        )
                       }}
                       className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm transition ${
                         selected

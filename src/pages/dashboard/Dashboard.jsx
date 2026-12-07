@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertTriangle, ArrowRight, Plus, ScanLine, TrendingDown, TrendingUp, Wallet, X } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Eye, EyeOff, Plus, ScanLine, Target, TrendingDown, TrendingUp, Wallet, X } from 'lucide-react'
 import MainLayout from '../../components/layout/MainLayout'
 import AddTransactionModal from '../../components/common/AddTransactionModal'
 import Button from '../../components/common/Button'
 import { useFab } from '../../components/common/FabContext'
 import { Avatar } from '../../components/common/Navbar'
 import { useAuth } from '../../hooks/useAuth'
+import { getPreferences } from '../../services/profileService'
 import {
   getTransactions,
   getAccountsWithBalances,
@@ -197,6 +198,34 @@ export default function Dashboard() {
   )
   const recent = transactions.slice(0, 5)
 
+  // Preferences: Discreet Mode masks RM balances with a quick reveal
+  // toggle; a positive monthly_budget shows a spend progress bar.
+  const prefs = getPreferences(profile)
+  const discreet = !!prefs.discreet_mode
+  // Reset the reveal during render when the preference flips back off
+  const [revealed, setRevealed] = useState(false)
+  const [prevDiscreet, setPrevDiscreet] = useState(discreet)
+  if (discreet !== prevDiscreet) {
+    setPrevDiscreet(discreet)
+    if (!discreet) setRevealed(false)
+  }
+  const showMoney = !discreet || revealed
+  const money = (v) => (showMoney ? formatCurrency(v) : 'RM ••••')
+  const monthlyBudget = Number(prefs.monthly_budget) > 0 ? Number(prefs.monthly_budget) : null
+  const budgetPct =
+    monthlyBudget != null
+      ? Math.min(100, Math.round((spentMonth / monthlyBudget) * 100))
+      : null
+  // Progress bar color: warn at >= 80%, danger (expense) at >= 100%
+  const budgetBarColor =
+    budgetPct == null
+      ? 'bg-primary'
+      : budgetPct >= 100
+        ? 'bg-expense'
+        : budgetPct >= 80
+          ? 'bg-accent'
+          : 'bg-primary'
+
   return (
     <MainLayout title="Dashboard">
       {/* Load error: banner with retry */}
@@ -222,8 +251,19 @@ export default function Dashboard() {
               <div>
                 <h2 className="text-sm font-medium text-white/80">{greeting()}, {profile?.full_name ?? "there"}!</h2>
                 <p className="mt-3 text-sm font-medium text-white/80">Spent Today</p>
-                <p className="text-4xl font-bold sm:text-5xl">{formatCurrency(spentToday)}</p>
+                <p className="text-4xl font-bold sm:text-5xl">{money(spentToday)}</p>
               </div>
+              {discreet && (
+                <button
+                  type="button"
+                  onClick={() => setRevealed((v) => !v)}
+                  aria-pressed={revealed}
+                  aria-label={revealed ? 'Hide balances' : 'Reveal balances'}
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/25"
+                >
+                  {revealed ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              )}
               <div className="hidden h-16 w-16 items-center justify-center rounded-2xl bg-white/15 sm:flex">
                 <Wallet className="h-8 w-8 text-white" />
               </div>
@@ -233,7 +273,7 @@ export default function Dashboard() {
               <div className="rounded-2xl bg-white/12 p-4">
                 <p className="text-xs font-medium text-white/75">This Week</p>
                 <p className="mt-1 flex items-baseline gap-2 text-xl font-semibold">
-                  {formatCurrency(spentWeek)}
+                  {money(spentWeek)}
                   {weekTrend !== null && (
                     <span
                       className={`flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-semibold text-white ${
@@ -249,7 +289,7 @@ export default function Dashboard() {
               <div className="rounded-2xl bg-white/12 p-4">
                 <p className="text-xs font-medium text-white/75">This Month</p>
                 <p className="mt-1 flex items-baseline gap-2 text-xl font-semibold">
-                  {formatCurrency(spentMonth)}
+                  {money(spentMonth)}
                   {monthTrend !== null && (
                     <span
                       className={`flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-semibold text-white ${
@@ -266,8 +306,42 @@ export default function Dashboard() {
 
             <p className="mt-4 text-sm font-medium text-white/80">
               Total balance across accounts:{' '}
-              <span className="font-bold text-white">{formatCurrency(totalBalance)}</span>
+              <span className="font-bold text-white">{money(totalBalance)}</span>
             </p>
+
+            {/* Monthly budget progress bar (only when a target is set) */}
+            {monthlyBudget != null && (
+              <div className="mt-4 rounded-2xl bg-white/12 p-4">
+                <div className="flex items-center justify-between gap-2 text-xs font-medium text-white/80">
+                  <span className="flex items-center gap-1.5">
+                    <Target size={14} />
+                    Monthly Budget
+                  </span>
+                  <span>
+                    {money(spentMonth)} of {money(monthlyBudget)}
+                    {budgetPct != null && ` · ${budgetPct}%`}
+                  </span>
+                </div>
+                <div
+                  role="progressbar"
+                  aria-valuenow={budgetPct ?? 0}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-label="Monthly budget usage"
+                  className="mt-2 h-2 w-full overflow-hidden rounded-full bg-white/25"
+                >
+                  <div
+                    className={`h-full rounded-full transition-all ${budgetBarColor}`}
+                    style={{ width: `${budgetPct ?? 0}%` }}
+                  />
+                </div>
+                {budgetPct != null && budgetPct >= 100 && (
+                  <p className="mt-1.5 text-xs font-semibold text-white">
+                    Over budget for this month.
+                  </p>
+                )}
+              </div>
+            )}
           </section>
 
           {/* First-run nudge: set opening balances */}
@@ -333,7 +407,7 @@ export default function Dashboard() {
                         <p className="truncate text-xs font-medium">{account.name}</p>
                       </div>
                       <p className="mt-2 text-xl font-bold text-ink">
-                        {formatCurrency(balancesByAccount[account.id] ?? 0)}
+                        {money(balancesByAccount[account.id] ?? 0)}
                       </p>
                     </div>
                   )

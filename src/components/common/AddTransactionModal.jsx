@@ -22,6 +22,8 @@ import {
   deleteTransactionPhoto,
 } from '../../services/transactionPhotoService'
 import { supabase } from '../../lib/supabaseClient'
+import { useAuth } from '../../contexts/AuthContext'
+import { getPreferences } from '../../services/profileService'
 
 const inputClass =
   'w-full rounded-xl border border-primary-light bg-white px-4 py-2.5 text-sm text-ink placeholder-ink/40 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20'
@@ -72,6 +74,7 @@ function formFrom(initial) {
 }
 
 export default function AddTransactionModal({ open, onClose, initial, transaction, onSaved }) {
+  const { profile } = useAuth()
   const [accounts, setAccounts] = useState([])
   const [categories, setCategories] = useState([])
 
@@ -122,7 +125,16 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
     setExistingPhotos([])
     // Load pickers fresh each open so a newly added account appears
     getAccounts()
-      .then(setAccounts)
+      .then((rows) => {
+        setAccounts(rows)
+        // Same default-account pre-select for the seed-change re-open path
+        if (!formSeed && !form.account_id) {
+          const defaultId = getPreferences(profile).default_account_id
+          if (defaultId && rows.some((a) => String(a.id) === String(defaultId))) {
+            setForm((f) => (f.account_id ? f : { ...f, account_id: String(defaultId) }))
+          }
+        }
+      })
       .catch(() => setAccounts([]))
     getCategories()
       .then(setCategories)
@@ -132,11 +144,25 @@ export default function AddTransactionModal({ open, onClose, initial, transactio
   useEffect(() => {
     if (!open) return
     getAccounts()
-      .then(setAccounts)
+      .then((rows) => {
+        setAccounts(rows)
+        // Creating a new transaction (not editing, no OCR prefill):
+        // pre-select the user's default account if it still exists.
+        if (!formSeed && !form.account_id) {
+          const defaultId = getPreferences(profile).default_account_id
+          if (defaultId && rows.some((a) => String(a.id) === String(defaultId))) {
+            setForm((f) => (f.account_id ? f : { ...f, account_id: String(defaultId) }))
+          }
+        }
+      })
       .catch(() => setAccounts([]))
     getCategories()
       .then(setCategories)
       .catch(() => setCategories([]))
+    // The default-account pre-select intentionally reads the current form
+    // and profile at load time; re-running it on every keystroke would
+    // fight the user's manual selection.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
   // Clear validation errors when the modal closes (also re-seed paths)

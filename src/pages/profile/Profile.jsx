@@ -12,6 +12,9 @@ import {
   CalendarDays,
   Camera,
   Check,
+  Download,
+  Eye,
+  EyeOff,
   Heart,
   ImagePlus,
   Lock,
@@ -48,6 +51,8 @@ import {
   getAvatarUrl,
   deleteAvatar,
   updateProfileName,
+  updatePreferences,
+  getPreferences,
 } from '../../services/profileService'
 import {
   getTransactions,
@@ -1006,6 +1011,301 @@ function ManageCategoriesSection({ categories, onReload }) {
   )
 }
 
+const PREFERENCE_PERIODS = [
+  { value: 'all', label: 'All Time' },
+  { value: 'this-month', label: 'This Month' },
+  { value: 'last-month', label: 'Last Month' },
+]
+
+/** Inline auto-save status line under the preferences card. */
+function SaveStatus({ status }) {
+  if (!status) return null
+  if (status.error) {
+    return (
+      <p role="alert" className="mt-3 text-xs font-medium text-expense">
+        {status.error}
+      </p>
+    )
+  }
+  return (
+    <p aria-live="polite" className="mt-3 flex items-center gap-1 text-xs font-medium text-income">
+      <Check size={13} />
+      {status.message}
+    </p>
+  )
+}
+
+function PrefToggle({ id, label, hint, checked, onChange, disabled }) {
+  return (
+    <label
+      htmlFor={id}
+      className="flex items-center justify-between gap-3 rounded-2xl bg-primary-light/20 px-4 py-3"
+    >
+      <span className="text-sm text-ink">
+        {label}
+        {hint && <span className="block text-xs text-ink/50">{hint}</span>}
+      </span>
+      <input
+        id={id}
+        type="checkbox"
+        checked={checked}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.checked)}
+        className="h-5 w-5 accent-primary"
+      />
+    </label>
+  )
+}
+
+/** Preferences — persisted to profiles.preferences (migration 030) with
+    auto-save on every change, plus a CSV export of all transactions. */
+function PreferencesSection({ accounts, onPreferencesSaved }) {
+  const { user, profile, refreshProfile } = useAuth()
+  const prefs = getPreferences(profile)
+  const [status, setStatus] = useState(null)
+  const [savingKey, setSavingKey] = useState(null)
+  const [exporting, setExporting] = useState(false)
+
+  async function save(patch, key) {
+    if (!user) return
+    setSavingKey(key)
+    setStatus(null)
+    try {
+      await updatePreferences(user.id, patch)
+      await refreshProfile()
+      onPreferencesSaved?.()
+      setStatus({ message: 'Preferences saved' })
+    } catch (err) {
+      setStatus({ error: err.message ?? 'Could not save your preferences.' })
+    } finally {
+      setSavingKey(null)
+    }
+  }
+
+  // Monthly budget: auto-save on blur with validation (empty = disabled).
+  const [budgetDraft, setBudgetDraft] = useState(null)
+  const budgetValue =
+    budgetDraft !== null ? budgetDraft : prefs.monthly_budget != null ? String(prefs.monthly_budget) : ''
+
+  function saveBudget(raw) {
+    setBudgetDraft(null)
+    const trimmed = raw.trim()
+    if (trimmed === '') {
+      if (prefs.monthly_budget == null) return
+      save({ monthly_budget: null }, 'monthly_budget')
+      return
+    }
+    const value = Number(trimmed)
+    if (Number.isNaN(value) || value <= 0) {
+      setStatus({ error: 'Monthly budget must be a positive number, or empty to disable.' })
+      return
+    }
+    if (value === Number(prefs.monthly_budget)) return
+    save({ monthly_budget: value }, 'monthly_budget')
+  }
+
+  /** Builds and downloads a CSV of every transaction (date, type, title,
+      category, account, to_account, merchant, amount, description). */
+  async function exportCsv() {
+    setExporting(true)
+    setStatus(null)
+    try {
+      const { getTransactions } = await import('../../services/expenseService')
+      const rows = await getTransactions()
+      const header = [
+        'date', 'type', 'title', 'category', 'account', 'to_account', 'merchant', 'amount', 'description',
+      ]
+      const cell = (v) => {
+        const s = String(v ?? '')
+        // Quote cells containing separators/newlines/quotes; double inner quotes
+        return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+      }
+      const lines = [header.join(',')]
+      for (const t of rows) {
+        lines.push(
+          [
+            new Date(t.transaction_date).toISOString(),
+            t.transaction_type,
+            t.title ?? t.description ?? '',
+            t.categories?.name ?? '',
+            t.account?.name ?? '',
+            t.to_account?.name ?? '',
+            t.merchant ?? '',
+            Number(t.amount).toFixed(2),
+            t.description ?? '',
+          ].map(cell).join(',')
+        )
+      }
+      // UTF-8 BOM so Excel reads non-ASCII text (Chinese, etc.) correctly
+      const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = 'duit-mana-transactions.csv'
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+      setStatus({ message: `Exported ${rows.length} transaction${rows.length === 1 ? '' : 's'}` })
+    } catch (err) {
+      setStatus({ error: err.message ?? 'Could not export your transactions.' })
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  const inputClass =
+    'rounded-xl border border-primary-light bg-white px-3 py-2 text-sm text-ink outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20'
+
+  return (
+    <section
+      aria-labelledby="prefs-heading"
+      className="rounded-card border border-primary-light/60 bg-white p-5 shadow-card"
+    >
+      <h2 id="prefs-heading" className="text-base font-semibold text-ink">
+        Preferences
+      </h2>
+      <p className="mt-1 text-xs text-ink/50">
+        Changes save automatically.
+      </p>
+      <div className="mt-4 space-y-3">
+        {/* Default Account */}
+        <div className="flex items-center justify-between gap-3 rounded-2xl bg-primary-light/20 px-4 py-3">
+          <span className="text-sm text-ink">
+            Default Account
+            <span className="block text-xs text-ink/50">
+              Pre-selected when adding a transaction
+            </span>
+          </span>
+          <select
+            id="pref-default-account"
+            aria-label="Default Account"
+            value={prefs.default_account_id ?? ''}
+            disabled={savingKey === 'default_account_id' || accounts.length === 0}
+            onChange={(e) =>
+              save({ default_account_id: e.target.value || null }, 'default_account_id')
+            }
+            className={`${inputClass} max-w-[55%]`}
+          >
+            <option value="">None / Ask every time</option>
+            {accounts.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Monthly Budget Target */}
+        <div className="flex items-center justify-between gap-3 rounded-2xl bg-primary-light/20 px-4 py-3">
+          <span className="text-sm text-ink">
+            Monthly Budget Target (RM)
+            <span className="block text-xs text-ink/50">
+              Optional — shows a progress bar on the Dashboard
+            </span>
+          </span>
+          <input
+            id="pref-monthly-budget"
+            aria-label="Monthly Budget Target (RM)"
+            type="number"
+            min="0"
+            step="1"
+            placeholder="Disabled"
+            value={budgetValue}
+            disabled={savingKey === 'monthly_budget'}
+            onChange={(e) => setBudgetDraft(e.target.value)}
+            onBlur={(e) => saveBudget(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                e.currentTarget.blur()
+              }
+            }}
+            className={`${inputClass} w-32`}
+          />
+        </div>
+
+        {/* Default Expenses Period */}
+        <div className="flex items-center justify-between gap-3 rounded-2xl bg-primary-light/20 px-4 py-3">
+          <span className="text-sm text-ink">
+            Default Expenses Period
+            <span className="block text-xs text-ink/50">
+              Opening filter on the Expenses page
+            </span>
+          </span>
+          <select
+            id="pref-default-period"
+            aria-label="Default Expenses Period"
+            value={prefs.default_expenses_period}
+            disabled={savingKey === 'default_expenses_period'}
+            onChange={(e) =>
+              save({ default_expenses_period: e.target.value }, 'default_expenses_period')
+            }
+            className={inputClass}
+          >
+            {PREFERENCE_PERIODS.map((p) => (
+              <option key={p.value} value={p.value}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <PrefToggle
+          id="pref-discreet"
+          label="Discreet Mode / Hide Balances"
+          hint="Masks RM balances on the Dashboard and Profile"
+          checked={prefs.discreet_mode}
+          disabled={savingKey === 'discreet_mode'}
+          onChange={(v) => save({ discreet_mode: v }, 'discreet_mode')}
+        />
+
+        <PrefToggle
+          id="pref-private-amounts"
+          label="Private Amounts by Default"
+          hint={'Pre-ticks "Hide the amount from friends" when sharing a transaction'}
+          checked={prefs.private_amounts_by_default}
+          disabled={savingKey === 'private_amounts_by_default'}
+          onChange={(v) => save({ private_amounts_by_default: v }, 'private_amounts_by_default')}
+        />
+
+        <PrefToggle
+          id="pref-notify-social"
+          label="Social notifications"
+          hint="Likes, comments and friend activity"
+          checked={prefs.notify_social}
+          disabled={savingKey === 'notify_social'}
+          onChange={(v) => save({ notify_social: v }, 'notify_social')}
+        />
+
+        <PrefToggle
+          id="pref-notify-budget"
+          label="Budget alerts"
+          hint="Warns you when spending reaches 80% of your monthly budget"
+          checked={prefs.notify_budget}
+          disabled={savingKey === 'notify_budget'}
+          onChange={(v) => save({ notify_budget: v }, 'notify_budget')}
+        />
+
+        {/* CSV export */}
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-primary-light/60 px-4 py-3">
+          <span className="text-sm text-ink">
+            Export Transactions (CSV)
+            <span className="block text-xs text-ink/50">
+              Download all transactions as a spreadsheet file
+            </span>
+          </span>
+          <Button variant="secondary" size="sm" onClick={exportCsv} disabled={exporting}>
+            <Download size={14} />
+            {exporting ? 'Exporting…' : 'Export CSV'}
+          </Button>
+        </div>
+      </div>
+      <SaveStatus status={status} />
+    </section>
+  )
+}
+
 export default function Profile() {
   const {
     user,
@@ -1038,8 +1338,6 @@ export default function Profile() {
   const [editingAccount, setEditingAccount] = useState(null)
   const [addingAccount, setAddingAccount] = useState(false)
   const [deletingAccount, setDeletingAccount] = useState(null)
-  const [privateAmounts, setPrivateAmounts] = useState(false)
-  const [emailNotif, setEmailNotif] = useState(true)
   const [accounts, setAccounts] = useState([])
   const [balances, setBalances] = useState({})
   const [categories, setCategories] = useState([])
@@ -1165,9 +1463,22 @@ export default function Profile() {
     (total, a) => total + currentBalance(a, balances),
     0
   )
+  // Discreet Mode: mask RM balances (Dashboard + Profile) with a quick
+  // reveal toggle that resets whenever the preference flips back off.
+  // Reset happens during render (state-during-render pattern) so the
+  // reveal never survives a discreet_mode change.
+  const discreet = !!getPreferences(userProfile).discreet_mode
+  const [revealed, setRevealed] = useState(false)
+  const [prevDiscreet, setPrevDiscreet] = useState(discreet)
+  if (discreet !== prevDiscreet) {
+    setPrevDiscreet(discreet)
+    if (!discreet) setRevealed(false)
+  }
+  const showMoney = !discreet || revealed
+  const money = (v) => (showMoney ? formatCurrency(v) : 'RM ••••')
   const myPostList = posts ?? []
   const stats = [
-    { label: 'Total Balance', value: formatCurrency(totalBalance) },
+    { label: 'Total Balance', value: money(totalBalance) },
     { label: 'Transactions', value: String(transactions.length) },
     {
       label: 'Friends',
@@ -1382,6 +1693,18 @@ export default function Profile() {
 
         {/* B. Stats strip (5 tiles) */}
         <section aria-label="Your stats" className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {discreet && (
+            <button
+              type="button"
+              onClick={() => setRevealed((v) => !v)}
+              aria-pressed={revealed}
+              aria-label={revealed ? 'Hide balances' : 'Reveal balances'}
+              className="col-span-2 flex items-center justify-center gap-2 rounded-2xl border border-primary-light/60 bg-primary-light/20 px-4 py-2 text-xs font-semibold text-ink/70 transition hover:bg-primary-light/40 sm:col-span-4"
+            >
+              {revealed ? <EyeOff size={14} /> : <Eye size={14} />}
+              Discreet Mode — {revealed ? 'balances visible' : 'balances hidden'}
+            </button>
+          )}
           {stats.map((stat, i) => (
             <div
               key={stat.label}
@@ -1419,7 +1742,7 @@ export default function Profile() {
                   </span>
                 </span>
                 <span className="text-sm font-bold text-ink">
-                  {formatCurrency(currentBalance(account, balances))}
+                  {money(currentBalance(account, balances))}
                 </span>
                 <button
                   type="button"
@@ -1464,43 +1787,12 @@ export default function Profile() {
           onReload={reloadCategories}
         />
 
-        {/* D2. Preferences (demo — backend phase stores these) */}
-        <section
-          aria-labelledby="prefs-heading"
-          className="rounded-card border border-primary-light/60 bg-white p-5 shadow-card"
-        >
-          <h2 id="prefs-heading" className="text-base font-semibold text-ink">
-            Preferences
-          </h2>
-          <p className="mt-1 text-xs text-ink/50">
-            Demo only — saving preferences arrives with the backend phase.
-          </p>
-          <div className="mt-4 space-y-3">
-            <label className="flex items-center justify-between gap-3 rounded-2xl bg-primary-light/20 px-4 py-3">
-              <span className="text-sm text-ink">
-                Private amounts by default
-                <span className="block text-xs text-ink/50">
-                  Pre-ticks "hide amount" when sharing a post
-                </span>
-              </span>
-              <input
-                type="checkbox"
-                checked={privateAmounts}
-                onChange={(e) => setPrivateAmounts(e.target.checked)}
-                className="h-5 w-5 accent-primary"
-              />
-            </label>
-            <label className="flex items-center justify-between gap-3 rounded-2xl bg-primary-light/20 px-4 py-3">
-              <span className="text-sm text-ink">Email notifications</span>
-              <input
-                type="checkbox"
-                checked={emailNotif}
-                onChange={(e) => setEmailNotif(e.target.checked)}
-                className="h-5 w-5 accent-primary"
-              />
-            </label>
-          </div>
-        </section>
+        {/* D2. Preferences — persisted to profiles.preferences */}
+        <PreferencesSection
+          accounts={accounts}
+          onPreferencesSaved={reloadAccounts}
+        />
+
 
         {/* I. My Posts */}
         <section

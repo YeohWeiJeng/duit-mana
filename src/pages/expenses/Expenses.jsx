@@ -17,6 +17,8 @@ import Button from '../../components/common/Button'
 import { useFab } from '../../components/common/FabContext'
 import Dropdown from '../../components/common/Dropdown'
 import { getTransactions, voidTransaction, getCategories } from '../../services/expenseService'
+import { getPreferences } from '../../services/profileService'
+import { useAuth } from '../../contexts/AuthContext'
 import {
   getTransactionPhotos,
   getTransactionPhotoUrl,
@@ -319,6 +321,7 @@ function endOfDay(dateStr) {
 }
 
 export default function Expenses() {
+  const { profile } = useAuth()
   const [transactions, setTransactions] = useState([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -331,7 +334,12 @@ export default function Expenses() {
   const [editingTx, setEditingTx] = useState(null)
   const [deletingTx, setDeletingTx] = useState(null)
   const [sort, setSort] = useState('newest')
-  const [period, setPeriod] = useState('all')
+  // Default period from the user's saved preference (fallback: All Time);
+  // only meaningful for valid values, anything else stays 'all'.
+  const [period, setPeriod] = useState(() => {
+    const saved = getPreferences(profile).default_expenses_period
+    return ['all', 'this-month', 'last-month'].includes(saved) ? saved : 'all'
+  })
   const [rangeStart, setRangeStart] = useState('')
   const [rangeEnd, setRangeEnd] = useState('')
   const rangeActive = rangeStart !== '' && rangeEnd !== ''

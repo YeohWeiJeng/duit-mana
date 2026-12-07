@@ -73,7 +73,7 @@ export default function Navbar({ title }) {
   const { profile: authProfile } = useAuth()
   // Fall back to the mock name until auth state resolves
   const me = authProfile ?? profile[0]
-  const { notifications, unreadCount, refresh } = useNotifications()
+  const { notifications, unreadCount, refresh, markBudgetAlertRead } = useNotifications()
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [notifOpen, setNotifOpen] = useState(false)
   // Signed URL for the user's real avatar (null = initials fallback)
@@ -138,6 +138,7 @@ export default function Navbar({ title }) {
         onClose={() => setNotifOpen(false)}
         items={notifications}
         onRefresh={refresh}
+        markBudgetAlertRead={markBudgetAlertRead}
       />
     </header>
   )

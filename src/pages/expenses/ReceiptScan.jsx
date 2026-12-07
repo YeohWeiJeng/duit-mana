@@ -15,6 +15,8 @@ import Button from '../../components/common/Button'
 import { getAccounts } from '../../services/accountService'
 import { getCategories } from '../../services/expenseService'
 import { extractReceipt } from '../../services/receiptOcr'
+import { getPreferences } from '../../services/profileService'
+import { useAuth } from '../../contexts/AuthContext'
 import sampleReceipts from '../../data/mock/sampleReceipts.json'
 
 const STEPS = ['Reading image', 'Detecting items', 'Extracting total']
@@ -47,6 +49,7 @@ function nowLocal() {
 }
 
 export default function ReceiptScan() {
+  const { profile } = useAuth()
   const navigate = useNavigate()
   const [fileName, setFileName] = useState(null)
   const [previewUrl, setPreviewUrl] = useState(null)
@@ -63,16 +66,25 @@ export default function ReceiptScan() {
   // Clean up any pending scan timers if the user leaves mid-scan.
   useEffect(() => () => timersRef.current.forEach(clearTimeout), [])
 
-  // Load account/category pickers
+  // Load account/category pickers; seed the account picker with the
+  // user's default account preference when it exists.
   useEffect(() => {
     getAccounts()
-      .then(setAccounts)
+      .then((rows) => {
+        setAccounts(rows)
+        const defaultId = getPreferences(profile).default_account_id
+        if (defaultId && rows.some((a) => String(a.id) === String(defaultId))) {
+          setExtraction((ex) => (ex && !ex.account_id ? { ...ex, account_id: String(defaultId) } : ex))
+        }
+      })
       .catch(() => setAccounts([]))
     getCategories()
       .then((rows) =>
         setCategories(rows.filter((c) => c.transaction_type === 'expense'))
       )
       .catch(() => setCategories([]))
+    // Seed-once effect; profile changes don't need to re-seed a picker
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   function simulate(name, receipt) {

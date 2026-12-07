@@ -1,6 +1,6 @@
 import { useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Check, Heart, MessageCircle, UserPlus, UserCheck } from 'lucide-react'
+import { Check, Heart, MessageCircle, Target, UserPlus, UserCheck } from 'lucide-react'
 import { markNotificationRead, markAllNotificationsRead } from '../../services/notificationService'
 import Button from './Button'
 
@@ -33,6 +33,14 @@ const TYPE_CONFIG = {
     to: '/community',
     title: 'New comment on your post',
   },
+  // Synthetic in-app alert from useNotifications (no DB row)
+  budget_alert: {
+    icon: Target,
+    color: 'text-expense',
+    bg: 'bg-expense/15',
+    to: '/profile',
+    title: 'Budget alert',
+  },
 }
 
 function timeAgo(isoDate) {
@@ -52,7 +60,7 @@ function timeAgo(isoDate) {
  * ref_link route. Rendered through a portal so the navbar's
  * backdrop-blur cannot trap its fixed positioning.
  */
-export default function NotificationPanel({ open, onClose, items = [], onRefresh }) {
+export default function NotificationPanel({ open, onClose, items = [], onRefresh, markBudgetAlertRead }) {
   const navigate = useNavigate()
   const panelRef = useRef(null)
 
@@ -71,6 +79,13 @@ export default function NotificationPanel({ open, onClose, items = [], onRefresh
   }, [open, onClose])
 
   async function handleNotificationClick(n) {
+    // Synthetic budget alert has no DB row to mark read
+    if (n.type === 'budget_alert') {
+      markBudgetAlertRead?.()
+      if (n.ref_link) navigate(n.ref_link)
+      onClose?.()
+      return
+    }
     if (!n.is_read) {
       try {
         await markNotificationRead(n.id)

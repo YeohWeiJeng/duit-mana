@@ -10,11 +10,23 @@ vi.mock('../lib/supabaseClient', () => ({
       onAuthStateChange: vi.fn(() => ({ data: { subscription: { unsubscribe: vi.fn() } } })),
       signOut: vi.fn(),
     },
-    from: vi.fn(() => ({
-      select: () => ({ eq: () => ({ single: () => Promise.resolve({ data: null, error: null }) }) }),
+    from: vi.fn((table) => ({
+      select: () => ({
+        eq: () => ({
+          single: () =>
+            Promise.resolve({
+              data: table === 'profiles' ? mockProfileRow : null,
+              error: null,
+            }),
+        }),
+      }),
     })),
   },
 }))
+
+// The "profiles" row AuthContext loads for the logged-in user; tests
+// mutate preferences directly or via the updatePreferences mock.
+let mockProfileRow = { preferences: {} }
 
 // Profile's accounts section is Supabase-backed; feed it the mock dataset.
 import accountsData from '../data/mock/accounts.json'
@@ -32,6 +44,13 @@ vi.mock('../services/expenseService', async (importOriginal) => ({
   getTransactions,
 }))
 
+// Preferences persist via profileService.updatePreferences + the AuthContext
+// refresh; mock the service so tests control what "the database" stores.
+const { updatePreferences } = vi.hoisted(() => ({ updatePreferences: vi.fn() }))
+vi.mock('../services/profileService', async (importOriginal) => ({
+  ...(await importOriginal()),
+  updatePreferences,
+}))
 // socialService mock: My Posts reads via getUserPosts; edits/deletes go
 // through updatePost/deletePost. Tests mutate the fake DB and rely on
 // getUserPosts re-reading it on refresh.
@@ -61,6 +80,11 @@ import { beforeEach } from 'vitest'
 beforeEach(() => {
   getAccounts.mockResolvedValue(accountsData)
   getTransactions.mockResolvedValue(mockTransactions)
+  mockProfileRow = { id: MOCK_USER.id, full_name: 'Shou Xian', preferences: {} }
+  updatePreferences.mockImplementation(async (_userId, patch) => {
+    mockProfileRow = { ...mockProfileRow, preferences: { ...mockProfileRow.preferences, ...patch } }
+    return mockProfileRow.preferences
+  })
 })
 import { AuthProvider } from '../contexts/AuthContext'
 import Profile, { PublicProfileCard } from '../pages/profile/Profile'
@@ -317,15 +341,110 @@ describe('Profile page', () => {
     expect(await screen.findByText(/post deleted/i)).toBeInTheDocument()
   })
 
-  it('flips preference toggles (demo only)', async () => {
+  it('saves the discreet mode preference to Supabase with auto-save', async () => {
     const user = userEvent.setup()
-    render(withProviders(<Profile />))
+    // Keep a live session so the post-save refreshProfile() re-reads the
+    // mocked profiles row (which the updatePreferences mock mutates).
+    supabase.auth.getSession.mockResolvedValue({
+      data: { session: { user: MOCK_USER } },
+    })
+    await renderProfileAsUser()
 
-    const toggles = screen.getAllByRole('checkbox')
-    const first = toggles[0]
-    const wasChecked = first.checked
-    await user.click(first)
-    expect(first.checked).toBe(!wasChecked)
+    const toggle = screen.getByLabelText(/Discreet Mode \/ Hide Balances/)
+    expect(toggle.checked).toBe(false)
+    await user.click(toggle)
+
+    await waitFor(() => {
+      expect(updatePreferences).toHaveBeenCalledWith(
+        MOCK_USER.id,
+        expect.objectContaining({ discreet_mode: true })
+      )
+    })
+    // Inline auto-save status confirms the write
+    expect(await screen.findByText(/preferences saved/i)).toBeInTheDocument()
+    // Preferences flip live: balances become masked + reveal toggle appears
+    expect(await screen.findByText(/balances hidden/i)).toBeInTheDocument()
+  })
+
+  it('persists other preferences (period, budget, notifications)', async () => {
+    const user = userEvent.setup()
+    supabase.auth.getSession.mockResolvedValue({
+      data: { session: { user: MOCK_USER } },
+    })
+    await renderProfileAsUser()
+
+    await user.selectOptions(screen.getByLabelText('Default Expenses Period'), 'this-month')
+    await waitFor(() => {
+      expect(updatePreferences).toHaveBeenCalledWith(
+        MOCK_USER.id,
+        expect.objectContaining({ default_expenses_period: 'this-month' })
+      )
+    })
+
+    const budget = screen.getByLabelText('Monthly Budget Target (RM)')
+    await user.type(budget, '500')
+    budget.blur()
+    await waitFor(() => {
+      expect(updatePreferences).toHaveBeenCalledWith(
+        MOCK_USER.id,
+        expect.objectContaining({ monthly_budget: 500 })
+      )
+    })
+
+    await user.click(screen.getByLabelText(/Social notifications/))
+    await waitFor(() => {
+      expect(updatePreferences).toHaveBeenCalledWith(
+        MOCK_USER.id,
+        expect.objectContaining({ notify_social: false })
+      )
+    })
+  })
+
+  it('exports transactions as a CSV download', async () => {
+    const user = userEvent.setup()
+    supabase.auth.getSession.mockResolvedValue({
+      data: { session: { user: MOCK_USER } },
+    })
+    const realCreateObjectURL = URL.createObjectURL
+    const realRevokeObjectURL = URL.revokeObjectURL
+    const realClick = HTMLAnchorElement.prototype.click
+    URL.createObjectURL = vi.fn(() => 'blob:csv')
+    URL.revokeObjectURL = vi.fn()
+    const clickSpy = vi.fn()
+    HTMLAnchorElement.prototype.click = clickSpy
+
+    try {
+      await renderProfileAsUser()
+      await user.click(screen.getByRole('button', { name: /export csv/i }))
+
+      await waitFor(() => expect(clickSpy).toHaveBeenCalled())
+      expect(getTransactions).toHaveBeenCalled()
+      expect(await screen.findByText(/exported \d+ transactions?/i)).toBeInTheDocument()
+    } finally {
+      URL.createObjectURL = realCreateObjectURL
+      URL.revokeObjectURL = realRevokeObjectURL
+      HTMLAnchorElement.prototype.click = realClick
+    }
+  })
+
+  it('masks balances in Discreet Mode and reveals them with the eye toggle', async () => {
+    const user = userEvent.setup()
+    mockProfileRow = { id: MOCK_USER.id, full_name: 'Shou Xian', preferences: { discreet_mode: true } }
+    supabase.auth.getSession.mockResolvedValueOnce({
+      data: { session: { user: MOCK_USER } },
+    })
+    render(withProviders(<Profile />))
+    await screen.findByText(/my posts \(3\)/i)
+
+    // Balance tiles masked, in both stats and the accounts list
+    expect(screen.getAllByText('RM ••••').length).toBeGreaterThanOrEqual(2)
+    // Balance math still ran underneath (masked display only)
+    expect(screen.getByText(/balances hidden/i)).toBeInTheDocument()
+
+    // Quick reveal toggle unmasks
+    await user.click(screen.getByLabelText('Reveal balances'))
+    expect(screen.queryByText('RM ••••')).not.toBeInTheDocument()
+    expect(screen.getByText(/balances visible/i)).toBeInTheDocument()
   })
 })
 

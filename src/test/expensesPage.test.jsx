@@ -263,7 +263,7 @@ describe('Expenses list page', () => {
 
 describe('AddTransactionModal', () => {
   it('shows category and single account picker for expense type', async () => {
-    render(<AddTransactionModal open onClose={vi.fn()} />)
+    render(withProviders(<AddTransactionModal open onClose={vi.fn()} />))
     await screen.findByLabelText('Account')
 
     expect(screen.getByRole('dialog', { name: 'Add Transaction' })).toBeInTheDocument()
@@ -274,7 +274,7 @@ describe('AddTransactionModal', () => {
 
   it('switches to from/to pickers for transfer type', async () => {
     const user = userEvent.setup()
-    render(<AddTransactionModal open onClose={vi.fn()} />)
+    render(withProviders(<AddTransactionModal open onClose={vi.fn()} />))
     await screen.findByLabelText('Account')
 
     await user.click(screen.getByRole('button', { name: 'Transfer' }))
@@ -286,7 +286,7 @@ describe('AddTransactionModal', () => {
 
   it('validates amount and shows an error', async () => {
     const user = userEvent.setup()
-    render(<AddTransactionModal open onClose={vi.fn()} />)
+    render(withProviders(<AddTransactionModal open onClose={vi.fn()} />))
     await screen.findByLabelText('Account')
 
     await user.click(screen.getByRole('button', { name: 'Save Transaction' }))
@@ -295,7 +295,7 @@ describe('AddTransactionModal', () => {
 
   it('rejects a transfer to the same account', async () => {
     const user = userEvent.setup()
-    render(<AddTransactionModal open onClose={vi.fn()} />)
+    render(withProviders(<AddTransactionModal open onClose={vi.fn()} />))
     await screen.findByLabelText('Account')
 
     await user.click(screen.getByRole('button', { name: 'Transfer' }))
@@ -311,7 +311,7 @@ describe('AddTransactionModal', () => {
   it('requires a title before saving', async () => {
     const user = userEvent.setup()
     const onClose = vi.fn()
-    render(<AddTransactionModal open onClose={onClose} />)
+    render(withProviders(<AddTransactionModal open onClose={onClose} />))
     await screen.findByLabelText('Account')
 
     await user.type(screen.getByLabelText('Amount (RM)'), '12.50')
@@ -330,7 +330,7 @@ describe('AddTransactionModal', () => {
   it('accepts a valid expense submission and closes', async () => {
     const user = userEvent.setup()
     const onClose = vi.fn()
-    render(<AddTransactionModal open onClose={onClose} />)
+    render(withProviders(<AddTransactionModal open onClose={onClose} />))
     await screen.findByLabelText('Account')
 
     await user.type(screen.getByLabelText('Amount (RM)'), '12.50')

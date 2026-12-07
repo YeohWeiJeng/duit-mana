@@ -9,6 +9,24 @@ import { supabase } from '../lib/supabaseClient'
 
 const BUCKET = 'avatars'
 
+/** App defaults for profiles.preferences — missing/stale keys resolve to
+    these so every consumer can read prefs without null checks. */
+export const DEFAULT_PREFERENCES = {
+  default_account_id: null,
+  monthly_budget: null,
+  default_expenses_period: 'all',
+  discreet_mode: false,
+  private_amounts_by_default: false,
+  notify_social: true,
+  notify_budget: true,
+}
+
+/** Merges a profile row's stored preferences over the defaults.
+    Safe when profile or preferences is null (fresh session, tests). */
+export function getPreferences(profile) {
+  return { ...DEFAULT_PREFERENCES, ...(profile?.preferences ?? {}) }
+}
+
 /**
  * Uploads an avatar (replacing any previous one), updates
  * profiles.avatar_url, and returns the new storage path.
@@ -80,4 +98,28 @@ export async function updateProfileName(userId, name) {
     .single()
   if (error) throw error
   return data
+}
+
+/**
+ * Persists the user's app preferences into profiles.preferences (jsonb).
+ * `preferences` is a partial patch — merged over the existing stored
+ * preferences so unrelated keys survive an update. Returns the merged
+ * preferences object as stored in the database.
+ */
+export async function updatePreferences(userId, preferences) {
+  const { data: current, error: fetchErr } = await supabase
+    .from('profiles')
+    .select('preferences')
+    .eq('id', userId)
+    .single()
+  if (fetchErr) throw fetchErr
+
+  const merged = { ...(current?.preferences ?? {}), ...preferences }
+
+  const { error } = await supabase
+    .from('profiles')
+    .update({ preferences: merged })
+    .eq('id', userId)
+  if (error) throw error
+  return merged
 }
