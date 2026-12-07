@@ -444,7 +444,7 @@ describe('Community feed', () => {
     expect(screen.queryByRole('dialog', { name: 'New Post' })).not.toBeInTheDocument()
   })
 
-  it('photo preview renders and Remove clears it', async () => {
+  it('photo previews render and Remove clears them', async () => {
     // jsdom URL.createObjectURL is unimplemented — stub it
     URL.createObjectURL = vi.fn(() => 'blob:preview-1')
     URL.revokeObjectURL = vi.fn()
@@ -455,27 +455,28 @@ describe('Community feed', () => {
     const dialog = screen.getByRole('dialog', { name: 'New Post' })
     await user.type(within(dialog).getByLabelText("What's on your mind?"), 'Photo post')
 
-    // Select a photo via the hidden gallery input
+    // Select TWO photos via the hidden gallery input (multi-select)
     const file = new File(['fake-image-bytes'], 'sunset.jpg', { type: 'image/jpeg' })
-    await user.upload(within(dialog).getByLabelText('Choose photo from gallery'), file)
-
-    // Preview shows with the Remove button AND the swap controls stay
-    // visible beside it (one-tap replace/retake, Pass 2 #2)
-    const preview = await within(dialog).findByRole('img', { name: /photo to attach/i })
-    expect(preview).toHaveAttribute('src', 'blob:preview-1')
-    expect(within(dialog).getByRole('button', { name: 'Remove photo' })).toBeInTheDocument()
-    expect(within(dialog).getByRole('button', { name: 'Choose from Gallery' })).toBeInTheDocument()
-    expect(within(dialog).getByRole('button', { name: 'Retake Photo' })).toBeInTheDocument()
-
-    // Swapping the photo via the visible Gallery control works
     const file2 = new File(['other-bytes'], 'other.png', { type: 'image/png' })
-    await user.upload(within(dialog).getByLabelText('Choose photo from gallery'), file2)
-    const preview2 = await within(dialog).findByRole('img', { name: /photo to attach/i })
-    expect(preview2).toHaveAttribute('src', 'blob:preview-1') // stub returns same URL
+    await user.upload(within(dialog).getByLabelText('Choose photo from gallery'), [file, file2])
 
-    // Remove clears the preview and brings the plain buttons back
-    await user.click(within(dialog).getByRole('button', { name: 'Remove photo' }))
-    expect(within(dialog).queryByRole('img', { name: /photo to attach/i })).not.toBeInTheDocument()
+    // Both previews show with per-photo Remove buttons AND the add
+    // controls stay visible beside them
+    const previews = await within(dialog).findAllByRole('img', { name: /photo \d+ to attach/i })
+    expect(previews).toHaveLength(2)
+    expect(within(dialog).getByRole('button', { name: 'Remove photo 1' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Remove photo 2' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Add from Gallery' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Take Another Photo' })).toBeInTheDocument()
+
+    // Removing the first photo clears it and renumbers the rest
+    await user.click(within(dialog).getByRole('button', { name: 'Remove photo 1' }))
+    expect(within(dialog).getByRole('img', { name: /photo 1 to attach/i })).toHaveAttribute('src', 'blob:preview-1')
+    expect(within(dialog).queryByRole('img', { name: /photo 2 to attach/i })).not.toBeInTheDocument()
+
+    // Removing the last photo brings the plain buttons back
+    await user.click(within(dialog).getByRole('button', { name: 'Remove photo 1' }))
+    expect(within(dialog).queryByRole('img', { name: /photo \d+ to attach/i })).not.toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'Gallery' })).toBeInTheDocument()
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview-1')
   })
@@ -495,8 +496,8 @@ describe('Community feed', () => {
     await user.type(within(dialog).getByLabelText("What's on your mind?"), 'My photo post')
 
     const file = new File(['fake-image-bytes'], 'sunset.jpg', { type: 'image/jpeg' })
-    await user.upload(within(dialog).getByLabelText('Choose photo from gallery'), file)
-    await within(dialog).findByRole('img', { name: /photo to attach/i })
+    await user.upload(within(dialog).getByLabelText('Choose photo from gallery'), [file])
+    await within(dialog).findByRole('img', { name: /photo 1 to attach/i })
 
     // Confirm publish (Post → confirm dialog → Post)
     await user.click(within(dialog).getByRole('button', { name: 'Post' }))
@@ -530,8 +531,8 @@ describe('Community feed', () => {
     await user.type(within(dialog).getByLabelText("What's on your mind?"), 'Live photo post')
 
     const file = new File(['live-bytes'], 'live.jpg', { type: 'image/jpeg' })
-    await user.upload(within(dialog).getByLabelText('Choose photo from gallery'), file)
-    await within(dialog).findByRole('img', { name: /photo to attach/i })
+    await user.upload(within(dialog).getByLabelText('Choose photo from gallery'), [file])
+    await within(dialog).findByRole('img', { name: /photo 1 to attach/i })
 
     // The "server DB" gets the new post before the refresh that publish
     // triggers — mirroring how insert lands before getFeedPosts re-runs.
@@ -581,8 +582,8 @@ describe('Community feed', () => {
     await user.type(within(dialog).getByLabelText("What's on your mind?"), 'Doomed photo post')
 
     const file = new File(['doomed-bytes'], 'doomed.jpg', { type: 'image/jpeg' })
-    await user.upload(within(dialog).getByLabelText('Choose photo from gallery'), file)
-    await within(dialog).findByRole('img', { name: /photo to attach/i })
+    await user.upload(within(dialog).getByLabelText('Choose photo from gallery'), [file])
+    await within(dialog).findByRole('img', { name: /photo 1 to attach/i })
 
     // Confirm publish — the upload fails
     await user.click(within(dialog).getByRole('button', { name: 'Post' }))
@@ -597,7 +598,7 @@ describe('Community feed', () => {
     // open with the caption and photo intact for retry
     expect(await within(dialog).findByText(/photo upload failed — please try again\./i)).toBeInTheDocument()
     expect(within(dialog).getByLabelText("What's on your mind?").value).toBe('Doomed photo post')
-    expect(within(dialog).getByRole('img', { name: /photo to attach/i })).toBeInTheDocument()
+    expect(within(dialog).getByRole('img', { name: /photo 1 to attach/i })).toBeInTheDocument()
     await waitFor(() => {
       expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     })

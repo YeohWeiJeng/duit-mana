@@ -817,44 +817,61 @@ function NewPostModal({
   )
   const [txQuery, setTxQuery] = useState('')
 
-  // Photo attachment: the File object plus a preview object-URL. The URL
-  // is revoked on removal/unmount so the browser can free the memory.
-  const [photo, setPhoto] = useState(null)
+  // Photo attachments: one entry per File with a preview object-URL. The
+  // URLs are revoked on removal/unmount so the browser can free memory.
+  const MAX_PHOTOS = 10
+  const [photos, setPhotos] = useState([])
+  const photosRef = useRef(photos)
+  useEffect(() => {
+    photosRef.current = photos
+  }, [photos])
   // Photos from the attached transaction: URLs fetched when a transaction
   // is picked; the user chooses whether to include them in the post.
   const [txPhotos, setTxPhotos] = useState([])
   const [includeTxPhotos, setIncludeTxPhotos] = useState(true)
   const [photoError, setPhotoError] = useState(null)
-  const [photoPreview, setPhotoPreview] = useState(null)
   const galleryInputRef = useRef(null)
   const cameraInputRef = useRef(null)
 
   useEffect(() => {
     return () => {
-      if (photoPreview) URL.revokeObjectURL(photoPreview)
+      photosRef.current.forEach((p) => URL.revokeObjectURL(p.previewUrl))
     }
-  }, [photoPreview])
+  }, [])
 
-  function selectPhoto(file) {
+  function selectPhotos(fileList) {
     setPhotoError(null)
-    if (!file) return
-    if (!file.type || !file.type.startsWith('image/')) {
-      setPhotoError('Please choose an image file (JPG, PNG, GIF or WebP).')
-      return
+    const files = Array.from(fileList ?? [])
+    if (files.length === 0) return
+    const accepted = []
+    let rejectedMessage = null
+    for (const file of files) {
+      if (!file.type || !file.type.startsWith('image/')) {
+        rejectedMessage = 'Please choose image files (JPG, PNG, GIF or WebP).'
+        continue
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        rejectedMessage = 'Each photo must be 10 MB or smaller.'
+        continue
+      }
+      if (photos.length + accepted.length >= MAX_PHOTOS) {
+        rejectedMessage = `You can attach up to ${MAX_PHOTOS} photos.`
+        break
+      }
+      accepted.push({ file, previewUrl: URL.createObjectURL(file) })
     }
-    if (file.size > 10 * 1024 * 1024) {
-      setPhotoError('Photo must be 10 MB or smaller.')
-      return
-    }
-    if (photoPreview) URL.revokeObjectURL(photoPreview)
-    setPhoto(file)
-    setPhotoPreview(URL.createObjectURL(file))
+    if (accepted.length > 0) setPhotos((prev) => [...prev, ...accepted])
+    if (rejectedMessage) setPhotoError(rejectedMessage)
+    // Reset the hidden inputs so picking the same file again re-fires change
+    if (galleryInputRef.current) galleryInputRef.current.value = ''
+    if (cameraInputRef.current) cameraInputRef.current.value = ''
   }
 
-  function removePhoto() {
-    if (photoPreview) URL.revokeObjectURL(photoPreview)
-    setPhoto(null)
-    setPhotoPreview(null)
+  function removePhoto(index) {
+    setPhotos((prev) => {
+      URL.revokeObjectURL(prev[index].previewUrl)
+      return prev.filter((_, i) => i !== index)
+    })
     // Reset the hidden inputs so picking the same file again re-fires change
     if (galleryInputRef.current) galleryInputRef.current.value = ''
     if (cameraInputRef.current) cameraInputRef.current.value = ''
@@ -920,7 +937,7 @@ function NewPostModal({
       content: content.trim(),
       transactionId: attached?.id ?? null,
       hideAmount: !!attached && hideAmount,
-      photo: photo ?? null,
+      photos: photos.map((p) => p.file),
       includeTxPhotos: !!attached && includeTxPhotos,
       // Snapshot of the attached transaction's display fields (migration
       // 026) so friends can see them without touching private tables
@@ -966,59 +983,47 @@ function NewPostModal({
           />
         </div>
 
-        {/* Photo attachment: gallery picker or camera capture, with a
-            preview and a Remove button. Hidden inputs triggered by styled
-            buttons (native file inputs can't be styled reliably). */}
+        {/* Photo attachments: gallery picker (multi-select) or camera
+            capture, with a thumbnail grid and per-photo Remove. Hidden
+            inputs triggered by styled buttons (native file inputs can't
+            be styled reliably). */}
         <div>
           <p id="post-photo-label" className="mb-1 text-sm font-medium text-ink/80">
-            Add a photo (optional)
+            Add photos (optional, up to {MAX_PHOTOS})
           </p>
           {photoError && (
             <p role="alert" className="mb-2 rounded-xl bg-expense/10 px-3 py-2 text-xs text-expense">
               {photoError}
             </p>
           )}
-          {photoPreview ? (
-            <div className="space-y-2">
-              <div className="relative overflow-hidden rounded-2xl border border-primary-light">
-                <img
-                  src={photoPreview}
-                  alt="Photo to attach"
-                  className="max-h-64 w-full object-cover"
-                />
-                <button
-                  type="button"
-                  aria-label="Remove photo"
-                  onClick={removePhoto}
-                  className="absolute right-2 top-2 flex h-9 w-9 items-center justify-center rounded-full bg-ink/60 text-white backdrop-blur transition hover:bg-ink/80"
+          {photos.length > 0 && (
+            <ul
+              aria-label="Photos to attach"
+              className="mb-2 grid grid-cols-3 gap-2"
+            >
+              {photos.map((p, i) => (
+                <li
+                  key={p.previewUrl}
+                  className="relative overflow-hidden rounded-xl border border-primary-light"
                 >
-                  <X size={18} />
-                </button>
-              </div>
-              {/* Swap controls stay visible next to the preview so the
-                  photo can be replaced or retaken in one tap. */}
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  className="flex-1"
-                  onClick={() => galleryInputRef.current?.click()}
-                >
-                  <ImagePlus size={16} />
-                  Choose from Gallery
-                </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  className="flex-1"
-                  onClick={() => cameraInputRef.current?.click()}
-                >
-                  <Camera size={16} />
-                  Retake Photo
-                </Button>
-              </div>
-            </div>
-          ) : (
+                  <img
+                    src={p.previewUrl}
+                    alt={`Photo ${i + 1} to attach`}
+                    className="aspect-square w-full object-cover"
+                  />
+                  <button
+                    type="button"
+                    aria-label={`Remove photo ${i + 1}`}
+                    onClick={() => removePhoto(i)}
+                    className="absolute right-1 top-1 flex h-7 w-7 items-center justify-center rounded-full bg-ink/60 text-white backdrop-blur transition hover:bg-ink/80"
+                  >
+                    <X size={14} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {photos.length < MAX_PHOTOS && (
             <div className="flex gap-2">
               <Button
                 type="button"
@@ -1027,7 +1032,7 @@ function NewPostModal({
                 onClick={() => galleryInputRef.current?.click()}
               >
                 <ImagePlus size={16} />
-                Gallery
+                {photos.length > 0 ? 'Add from Gallery' : 'Gallery'}
               </Button>
               <Button
                 type="button"
@@ -1036,19 +1041,20 @@ function NewPostModal({
                 onClick={() => cameraInputRef.current?.click()}
               >
                 <Camera size={16} />
-                Take Photo
+                {photos.length > 0 ? 'Take Another Photo' : 'Take Photo'}
               </Button>
             </div>
           )}
           {/* Hidden file inputs live outside the conditional so the refs
-              stay valid whether or not a preview is showing. */}
+              stay valid whether or not previews are showing. */}
           <input
             ref={galleryInputRef}
             type="file"
             accept="image/*"
+            multiple
             className="hidden"
             aria-label="Choose photo from gallery"
-            onChange={(e) => selectPhoto(e.target.files?.[0])}
+            onChange={(e) => selectPhotos(e.target.files)}
           />
           <input
             ref={cameraInputRef}
@@ -1057,7 +1063,7 @@ function NewPostModal({
             capture="environment"
             className="hidden"
             aria-label="Take a photo"
-            onChange={(e) => selectPhoto(e.target.files?.[0])}
+            onChange={(e) => selectPhotos(e.target.files)}
           />
         </div>
 
@@ -1318,21 +1324,30 @@ export default function Community() {
     setComposerError(null)
 
     let imageUrl = null
-    let uploadedPath = null
-    if (draft.photo) {
-      const { data, error: uploadError } = await uploadPostImage(user.id, draft.photo)
+    let firstPath = null
+    const extraPaths = []
+    const draftPhotos = draft.photos ?? (draft.photo ? [draft.photo] : [])
+    for (const photoFile of draftPhotos) {
+      const { data, error: uploadError } = await uploadPostImage(user.id, photoFile)
       // ANY upload failure (or a malformed result) aborts the publish —
-      // a post with an attached photo must NEVER be silently published
-      // photoless.
+      // a post with attached photos must NEVER be silently published
+      // photoless. Already-uploaded files are cleaned up too.
       if (uploadError || !data?.publicUrl) {
-        if (data?.path) await deletePostImage(data.path) // no orphan file
+        if (firstPath) await deletePostImage(firstPath)
+        for (const p of extraPaths) await deletePostImage(p) // no orphan files
+        if (data?.path) await deletePostImage(data.path)
         setPosting(false)
         setComposerError(uploadError ?? { message: 'Photo upload failed — please try again.' })
         setDraft(null)
         return
       }
-      imageUrl = data.publicUrl
-      uploadedPath = data.path
+      // First photo is the primary (image_url); the rest join the gallery.
+      if (imageUrl === null) {
+        imageUrl = data.publicUrl
+        firstPath = data.path
+      } else {
+        extraPaths.push(data.path)
+      }
     }
 
     // Include the attached transaction's photos (copied into post-images
@@ -1353,16 +1368,22 @@ export default function Community() {
     const primaryUrl = imageUrl ?? txPhotoUrls[0] ?? null
     const extraUrls =
       imageUrl != null ? txPhotoUrls : txPhotoUrls.slice(1)
+    // Directly uploaded photos beyond the first: raw storage paths must
+    // carry the bucket prefix or the feed can't resolve them into signed
+    // URLs (createPost derives 'post-images/' paths only from URLs).
+    const directPaths =
+      imageUrl != null ? extraPaths.map((p) => `post-images/${p}`) : []
     const { error } = await createPost(user.id, {
       content: draft.content,
       transactionId: draft.transactionId,
       hideAmount: draft.hideAmount,
       imageUrl: primaryUrl,
-      photoPaths: extraUrls,
+      photoPaths: [...directPaths, ...extraUrls],
       snapshot: draft.snapshot,
     })
     if (error) {
-      if (uploadedPath) await deletePostImage(uploadedPath) // no orphans
+      if (firstPath) await deletePostImage(firstPath)
+      for (const p of extraPaths) await deletePostImage(p) // no orphans
       setPosting(false)
       setComposerError(error) // draft stays in the modal for retry
       setDraft(null)
